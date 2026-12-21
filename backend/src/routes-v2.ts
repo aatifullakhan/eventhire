@@ -151,7 +151,7 @@ routerV2.post("/volunteers/:id/offers", requireAuth, requireRole("client"), (req
     body.payAmount ?? null,
     body.payUnit ?? "per_event"
   );
-  notify(req.params.id, "direct_offer_received", `${req.user!.name} wants to hire you directly for "${body.title}".`, {
+  notify(String(req.params.id), "direct_offer_received", `${req.user!.name} wants to hire you directly for "${body.title}".`, {
     type: "direct_offer",
     id,
   });
@@ -593,9 +593,9 @@ function detectEventType(text: string): string {
 }
 
 routerV2.post("/ai/plan-event", requireAuth, requireRole("client"), (req: AuthedRequest, res) => {
-  let body;
+  let body: { description: string; guestCount?: number; city?: string };
   try {
-    body = validateBody(req.body, {
+    body = validateBody<{ description: string; guestCount?: number; city?: string }>(req.body, {
       description: { required: true, type: "string", maxLength: 4000 },
       guestCount: { type: "number", min: 1, max: 1_000_000 },
       city: { type: "string", maxLength: 80 },

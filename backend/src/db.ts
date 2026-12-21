@@ -199,7 +199,7 @@ export function migrate() {
     CREATE INDEX IF NOT EXISTS idx_direct_offers_volunteer ON direct_offers(volunteer_user_id);
     CREATE INDEX IF NOT EXISTS idx_direct_offers_client ON direct_offers(client_user_id);
 
-    -- Created once a volunteer accepts a direct offer -- mirrors the shape of `hires`
+    -- Created once a volunteer accepts a direct offer -- mirrors the shape of hires
     -- but with no company/role/event behind it, since this job is client-to-volunteer direct.
     CREATE TABLE IF NOT EXISTS direct_hires (
       id TEXT PRIMARY KEY,

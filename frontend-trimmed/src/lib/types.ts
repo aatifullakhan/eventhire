@@ -36,6 +36,7 @@ export interface VolunteerExperience {
   checkinPhoto: string | null;
   ratingGiven: number | null;
   ratingComment: string;
+  direct?: boolean;
 }
 
 export interface VolunteerProfile {
@@ -45,6 +46,8 @@ export interface VolunteerProfile {
   phone: string | null;
   bio: string;
   skills: string[];
+  languages: string[];
+  certifications: string[];
   city: string;
   idVerified: boolean;
   idVerificationStatus: VerificationStatus;
@@ -164,5 +167,119 @@ export interface Notification {
   linkType: string | null;
   linkId: string | null;
   read: boolean;
+  createdAt: string;
+}
+
+// ---------- Direct staff hiring ----------
+
+export interface DirectOffer {
+  id: string;
+  clientUserId: string;
+  volunteerUserId: string;
+  volunteer: VolunteerProfile | null;
+  title: string;
+  description: string;
+  eventName: string;
+  city: string;
+  workDate: string | null;
+  payAmount: number | null;
+  payUnit: "per_event" | "per_day" | "per_hour";
+  status: "pending" | "accepted" | "declined";
+  createdAt: string;
+}
+
+export interface DirectHire {
+  id: string;
+  offerId: string;
+  clientUserId: string;
+  volunteerUserId: string;
+  title: string;
+  eventName: string;
+  city: string;
+  workDate: string | null;
+  payAmount: number | null;
+  payUnit: string;
+  status: "hired" | "checked_in" | "completed" | "no_show";
+  checkinPhoto: string | null;
+  checkinAt: string | null;
+  completedAt: string | null;
+  noShowReason: string | null;
+  disputeReason: string | null;
+  disputeRaisedBy: string | null;
+  disputeRaisedAt: string | null;
+  disputeResolvedAt: string | null;
+  createdAt: string;
+  direct: true;
+}
+
+// ---------- Vendor marketplace ----------
+
+export type VendorCategory = "venue" | "catering" | "decoration" | "photography" | "sound" | "equipment";
+
+export interface Vendor {
+  id: string;
+  ownerUserId: string;
+  category: VendorCategory;
+  name: string;
+  description: string;
+  city: string;
+  priceRange: string;
+  contactPhone: string | null;
+  rating: number | null;
+  ratingCount: number;
+  createdAt: string;
+}
+
+export interface VendorRequest {
+  id: string;
+  vendorId: string;
+  vendor: Vendor | null;
+  requesterUserId: string;
+  eventId: string | null;
+  message: string;
+  status: "pending" | "quoted" | "declined" | "booked";
+  quoteAmount: number | null;
+  responseMessage: string | null;
+  createdAt: string;
+}
+
+// ---------- AI event planner ----------
+
+export interface EventPlan {
+  note: string;
+  eventType: string;
+  suggestedRoles: string[];
+  budgetRange: string;
+  guestCount: number;
+  details: string;
+}
+
+// ---------- Live event dashboard ----------
+
+export interface EventDashboard {
+  event: EventItem;
+  summary: {
+    totalNeeded: number;
+    totalHired: number;
+    totalCheckedIn: number;
+    fillPercent: number;
+    checkinPercent: number;
+    noShows: number;
+  };
+  roles: { id: string; title: string; countNeeded: number; countHired: number; checkedIn: number; noShow: number; status: string }[];
+  vendorRequests: { id: string; vendorId: string; status: string; quoteAmount: number | null }[];
+  milestones: { id: string; label: string; amount: number; status: string; dueDate: string | null }[];
+}
+
+// ---------- Milestone payments (status tracking only, no real money movement) ----------
+
+export interface Milestone {
+  id: string;
+  eventId: string;
+  label: string;
+  amount: number;
+  status: "pending" | "held" | "released";
+  dueDate: string | null;
+  releasedAt: string | null;
   createdAt: string;
 }

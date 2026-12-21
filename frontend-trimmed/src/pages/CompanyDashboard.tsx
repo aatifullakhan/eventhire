@@ -19,6 +19,9 @@ import { MessageThread } from "@/components/MessageThread";
 import { HireIssueControls } from "@/components/HireIssueControls";
 import { PhotoCapture } from "@/components/PhotoCapture";
 import { useAuth } from "@/lib/auth-context";
+import { CompanyVendorPanel } from "@/components/VendorMarketplace";
+import { EmergencyReplacements } from "@/components/DirectHiring";
+import { EventDashboardDialog } from "@/components/EventDashboard";
 
 function EventRolesPanel({ event }: { event: EventItem }) {
   const [roles, setRoles] = useState<RoleItem[]>([]);
@@ -453,7 +456,10 @@ function MyEvents() {
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardTitle className="text-base">{ev.name}</CardTitle>
-                <Badge variant={ev.status === "upcoming" ? "gold" : "outline"}>{ev.status}</Badge>
+                <div className="flex items-center gap-2">
+                  <Badge variant={ev.status === "upcoming" ? "gold" : "outline"}>{ev.status}</Badge>
+                  <EventDashboardDialog eventId={ev.id} eventName={ev.name} />
+                </div>
               </div>
               <CardDescription>
                 {ev.eventType} · {ev.city}
@@ -566,6 +572,11 @@ function HiresPanel() {
               </div>
             )}
             <HireIssueControls hire={h} canMarkNoShow onChange={load} />
+            {h.status === "no_show" && (
+              <div className="pt-1">
+                <EmergencyReplacements hireId={h.id} direct={false} />
+              </div>
+            )}
           </CardContent>
         </Card>
       ))}
@@ -660,6 +671,7 @@ export function CompanyDashboard() {
           <TabsTrigger value="marketplace">Marketplace</TabsTrigger>
           <TabsTrigger value="events">My events</TabsTrigger>
           <TabsTrigger value="hires">Hires</TabsTrigger>
+          <TabsTrigger value="vendors">Vendors</TabsTrigger>
           <TabsTrigger value="settings">Verification</TabsTrigger>
         </TabsList>
         <TabsContent value="marketplace" className="mt-4">
@@ -670,6 +682,9 @@ export function CompanyDashboard() {
         </TabsContent>
         <TabsContent value="hires" className="mt-4">
           <HiresPanel />
+        </TabsContent>
+        <TabsContent value="vendors" className="mt-4">
+          <CompanyVendorPanel />
         </TabsContent>
         <TabsContent value="settings" className="mt-4">
           <CompanySettings />

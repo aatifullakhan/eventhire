@@ -17,6 +17,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { ProfileDialog } from "@/components/ProfileDialog";
 import { MessageThread } from "@/components/MessageThread";
 import { HireIssueControls } from "@/components/HireIssueControls";
+import { VolunteerDirectOffers } from "@/components/DirectHiring";
 
 function OpenGigs() {
   const [roles, setRoles] = useState<RoleItem[]>([]);
@@ -282,9 +283,20 @@ function MyProfile() {
   const [docNumber, setDocNumber] = useState("");
   const [docPhoto, setDocPhoto] = useState<string | null>(null);
   const [submittingVerification, setSubmittingVerification] = useState(false);
+  const [editingSkills, setEditingSkills] = useState(false);
+  const [skillsDraft, setSkillsDraft] = useState("");
+  const [languagesDraft, setLanguagesDraft] = useState("");
+  const [certsDraft, setCertsDraft] = useState("");
+  const [savingSkills, setSavingSkills] = useState(false);
 
   async function load() {
-    if (user) setProfile(await api.volunteerProfile(user.id));
+    if (user) {
+      const p = await api.volunteerProfile(user.id);
+      setProfile(p);
+      setSkillsDraft(p.skills.join(", "));
+      setLanguagesDraft(p.languages.join(", "));
+      setCertsDraft(p.certifications.join(", "));
+    }
   }
 
   useEffect(() => {
@@ -302,6 +314,20 @@ function MyProfile() {
       toast.error("Could not update your photo.");
     } finally {
       setSavingPhoto(false);
+    }
+  }
+
+  async function saveSkills() {
+    setSavingSkills(true);
+    try {
+      await api.updateVolunteerSkills({ skills: skillsDraft, languages: languagesDraft, certifications: certsDraft });
+      toast.success("Skill profile updated.");
+      setEditingSkills(false);
+      load();
+    } catch {
+      toast.error("Could not save your skill profile.");
+    } finally {
+      setSavingSkills(false);
     }
   }
 
@@ -349,7 +375,6 @@ function MyProfile() {
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-sm">{profile.bio}</p>
-          {profile.skills.length > 0 && <p className="text-xs text-muted-foreground">Skills: {profile.skills.join(", ")}</p>}
           <StarRating rating={profile.rating} count={profile.ratingCount} />
           <div>
             <p className="text-xs text-muted-foreground mb-1">
@@ -362,6 +387,58 @@ function MyProfile() {
             />
             {savingPhoto && <p className="text-xs text-muted-foreground mt-1">Saving...</p>}
           </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <CardTitle className="text-base">Skill profile</CardTitle>
+            <Button size="sm" variant="outline" onClick={() => setEditingSkills((s) => !s)}>
+              {editingSkills ? "Cancel" : "Edit"}
+            </Button>
+          </div>
+          <CardDescription>Verified experience, languages, and certifications that clients and companies see on your profile.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {editingSkills ? (
+            <>
+              <div>
+                <Label>Skills (comma-separated)</Label>
+                <Input value={skillsDraft} onChange={(e) => setSkillsDraft(e.target.value)} placeholder="e.g. ushering, photography, sound setup" />
+              </div>
+              <div>
+                <Label>Languages (comma-separated)</Label>
+                <Input value={languagesDraft} onChange={(e) => setLanguagesDraft(e.target.value)} placeholder="e.g. Kannada, Hindi, English" />
+              </div>
+              <div>
+                <Label>Certifications (comma-separated)</Label>
+                <Input value={certsDraft} onChange={(e) => setCertsDraft(e.target.value)} placeholder="e.g. First Aid, Crowd Management" />
+              </div>
+              <Button size="sm" onClick={saveSkills} disabled={savingSkills}>
+                {savingSkills ? "Saving..." : "Save skill profile"}
+              </Button>
+            </>
+          ) : (
+            <>
+              <p className="text-sm">
+                <span className="font-medium">Skills: </span>
+                {profile.skills.length > 0 ? profile.skills.join(", ") : <span className="text-muted-foreground">None added yet</span>}
+              </p>
+              <p className="text-sm">
+                <span className="font-medium">Languages: </span>
+                {profile.languages.length > 0 ? profile.languages.join(", ") : <span className="text-muted-foreground">None added yet</span>}
+              </p>
+              <p className="text-sm">
+                <span className="font-medium">Certifications: </span>
+                {profile.certifications.length > 0 ? (
+                  profile.certifications.join(", ")
+                ) : (
+                  <span className="text-muted-foreground">None added yet</span>
+                )}
+              </p>
+            </>
+          )}
         </CardContent>
       </Card>
 
@@ -446,6 +523,7 @@ export function VolunteerDashboard() {
           <TabsTrigger value="gigs">Open gigs</TabsTrigger>
           <TabsTrigger value="applications">My applications</TabsTrigger>
           <TabsTrigger value="hires">My hires</TabsTrigger>
+          <TabsTrigger value="direct">Direct offers</TabsTrigger>
           <TabsTrigger value="profile">My profile</TabsTrigger>
         </TabsList>
         <TabsContent value="gigs" className="mt-4">
@@ -456,6 +534,9 @@ export function VolunteerDashboard() {
         </TabsContent>
         <TabsContent value="hires" className="mt-4">
           <MyHires />
+        </TabsContent>
+        <TabsContent value="direct" className="mt-4">
+          <VolunteerDirectOffers />
         </TabsContent>
         <TabsContent value="profile" className="mt-4">
           <MyProfile />

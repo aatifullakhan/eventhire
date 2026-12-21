@@ -2,14 +2,21 @@ import type {
   Application,
   Bid,
   CompanyProfile,
+  DirectHire,
+  DirectOffer,
+  EventDashboard,
   EventItem,
+  EventPlan,
   EventRequest,
   Hire,
   Message,
+  Milestone,
   Notification,
   Paginated,
   RoleItem,
   SessionUser,
+  Vendor,
+  VendorRequest,
   VolunteerProfile,
 } from "./types";
 
@@ -155,6 +162,89 @@ export const api = {
     request<Paginated<Notification> & { unread: number }>(`/notifications${qs(params)}`),
   markNotificationRead: (id: string) => request(`/notifications/${id}/read`, { method: "POST" }),
   markAllNotificationsRead: () => request("/notifications/read-all", { method: "POST" }),
+
+  // Worker skill profiles (languages, certifications, on top of existing skills/bio/city)
+  updateVolunteerSkills: (payload: {
+    skills?: string;
+    languages?: string;
+    certifications?: string;
+    bio?: string;
+    city?: string;
+  }) =>
+    request<{ ok: boolean; profile: VolunteerProfile }>("/volunteers/me/skills", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  // Direct staff hiring -- client hires a named volunteer directly
+  browseVolunteers: (params?: { city?: string; skill?: string; limit?: number; offset?: number }) =>
+    request<Paginated<VolunteerProfile>>(`/volunteers${qs(params)}`),
+  sendDirectOffer: (volunteerId: string, payload: Record<string, unknown>) =>
+    request<DirectOffer>(`/volunteers/${volunteerId}/offers`, { method: "POST", body: JSON.stringify(payload) }),
+  myOffersAsClient: () => request<DirectOffer[]>("/clients/me/offers"),
+  myOffersAsVolunteer: () => request<DirectOffer[]>("/volunteers/me/offers"),
+  acceptOffer: (offerId: string) => request<{ ok: boolean; hire: DirectHire }>(`/offers/${offerId}/accept`, { method: "POST" }),
+  declineOffer: (offerId: string) => request<{ ok: boolean }>(`/offers/${offerId}/decline`, { method: "POST" }),
+  myDirectHiresAsClient: () => request<DirectHire[]>("/clients/me/direct-hires"),
+  myDirectHiresAsVolunteer: () => request<DirectHire[]>("/volunteers/me/direct-hires"),
+  directCheckIn: (hireId: string, photo: string) =>
+    request<{ ok: boolean; hire: DirectHire }>(`/direct-hires/${hireId}/checkin`, {
+      method: "POST",
+      body: JSON.stringify({ photo }),
+    }),
+  completeDirectHire: (hireId: string) =>
+    request<{ ok: boolean; hire: DirectHire }>(`/direct-hires/${hireId}/complete`, { method: "POST" }),
+  directHireNoShow: (hireId: string, reason?: string) =>
+    request<{ ok: boolean; hire: DirectHire }>(`/direct-hires/${hireId}/no-show`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+  raiseDirectDispute: (hireId: string, reason: string) =>
+    request<{ ok: boolean; hire: DirectHire }>(`/direct-hires/${hireId}/dispute`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+  resolveDirectDispute: (hireId: string) =>
+    request<{ ok: boolean; hire: DirectHire }>(`/direct-hires/${hireId}/dispute/resolve`, { method: "POST" }),
+  submitDirectReview: (directHireId: string, rating: number, comment: string) =>
+    request("/direct-reviews", { method: "POST", body: JSON.stringify({ directHireId, rating, comment }) }),
+
+  // Emergency staff replacement -- ranked shortlist, not an automatic blast
+  suggestReplacementsForHire: (hireId: string) => request<{ items: VolunteerProfile[] }>(`/hires/${hireId}/replacements`),
+  suggestReplacementsForDirectHire: (hireId: string) =>
+    request<{ items: VolunteerProfile[] }>(`/direct-hires/${hireId}/replacements`),
+
+  // Vendor marketplace
+  listVendors: (params?: { category?: string; city?: string; limit?: number; offset?: number }) =>
+    request<Paginated<Vendor> & { categories: string[] }>(`/vendors${qs(params)}`),
+  createVendor: (payload: Record<string, unknown>) => request<Vendor>("/vendors", { method: "POST", body: JSON.stringify(payload) }),
+  myVendors: () => request<Vendor[]>("/vendors/me/mine"),
+  requestVendorQuote: (vendorId: string, payload: Record<string, unknown>) =>
+    request<VendorRequest>(`/vendors/${vendorId}/requests`, { method: "POST", body: JSON.stringify(payload) }),
+  myVendorIncomingRequests: () => request<VendorRequest[]>("/vendors/me/requests"),
+  myVendorRequestsSent: () => request<VendorRequest[]>("/vendor-requests/mine"),
+  respondToVendorRequest: (requestId: string, payload: Record<string, unknown>) =>
+    request<{ ok: boolean; request: VendorRequest }>(`/vendor-requests/${requestId}/respond`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  // AI event planner (rule-based first draft, not a live model call)
+  planEvent: (payload: { description: string; guestCount?: number; city?: string }) =>
+    request<EventPlan>("/ai/plan-event", { method: "POST", body: JSON.stringify(payload) }),
+
+  // Live event dashboard (polling)
+  eventDashboard: (eventId: string) => request<EventDashboard>(`/events/${eventId}/dashboard`),
+
+  // Milestone payments -- status tracking only, no payment processor wired up
+  eventMilestones: (eventId: string) => request<Milestone[]>(`/events/${eventId}/milestones`),
+  createMilestone: (eventId: string, payload: Record<string, unknown>) =>
+    request<Milestone>(`/events/${eventId}/milestones`, { method: "POST", body: JSON.stringify(payload) }),
+  setMilestoneStatus: (milestoneId: string, status: "pending" | "held" | "released") =>
+    request<{ ok: boolean; milestone: Milestone }>(`/milestones/${milestoneId}/status`, {
+      method: "POST",
+      body: JSON.stringify({ status }),
+    }),
 };
 
 // Admin (verification review) -- gated by a shared key, not a normal session token.

@@ -3,6 +3,7 @@ import cors from "cors";
 import { migrate, db } from "./db";
 import { authRouter } from "./routes-auth";
 import { router } from "./routes";
+import { routerV2 } from "./routes-v2";
 import { adminRouter } from "./routes-admin";
 import { seed } from "./seed";
 
@@ -22,3 +23,4 @@ app.get("/health", (_req, res) => res.json({ ok: true }));
 app.use("/api/auth", authRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api", router);
+app.use("/api", routerV2);

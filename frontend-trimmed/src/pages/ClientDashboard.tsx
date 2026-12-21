@@ -6,18 +6,56 @@ import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { api } from "@/lib/api";
-import type { EventRequest } from "@/lib/types";
+import type { Bid, EventPlan, EventRequest } from "@/lib/types";
 import { StarRating } from "@/components/StarRating";
 import { toast } from "sonner";
 import { ListSkeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/EmptyState";
 import { ProfileDialog } from "@/components/ProfileDialog";
 import { MessageThread } from "@/components/MessageThread";
+import { BrowseVolunteers, ClientDirectOffers } from "@/components/DirectHiring";
+import { VendorBrowser } from "@/components/VendorMarketplace";
+import { Sparkles, Scale } from "lucide-react";
 
 const EVENT_TYPES = ["Wedding", "Corporate", "College", "Other"];
 
 export function ClientDashboard() {
+  return (
+    <div className="mx-auto max-w-4xl px-4 py-8 space-y-6">
+      <div>
+        <h1 className="font-display text-2xl font-semibold tracking-tight">Client dashboard</h1>
+        <p className="text-muted-foreground text-sm mt-1">Post requests, compare proposals, hire staff directly, and line up vendors.</p>
+      </div>
+      <Tabs defaultValue="requests">
+        <TabsList className="flex-wrap h-auto">
+          <TabsTrigger value="requests">My requests</TabsTrigger>
+          <TabsTrigger value="direct-hire">Direct hire</TabsTrigger>
+          <TabsTrigger value="vendors">Vendors</TabsTrigger>
+        </TabsList>
+        <TabsContent value="requests" className="mt-4">
+          <MyRequests />
+        </TabsContent>
+        <TabsContent value="direct-hire" className="mt-4">
+          <div className="space-y-6">
+            <BrowseVolunteers />
+            <div>
+              <h3 className="font-medium mb-2">Your direct hiring activity</h3>
+              <ClientDirectOffers />
+            </div>
+          </div>
+        </TabsContent>
+        <TabsContent value="vendors" className="mt-4">
+          <VendorBrowser />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+function MyRequests() {
   const [requests, setRequests] = useState<EventRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -29,6 +67,10 @@ export function ClientDashboard() {
   const [budgetRange, setBudgetRange] = useState("");
   const [details, setDetails] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [planDescription, setPlanDescription] = useState("");
+  const [planning, setPlanning] = useState(false);
+  const [plan, setPlan] = useState<EventPlan | null>(null);
+  const [planOpen, setPlanOpen] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -82,11 +124,34 @@ export function ClientDashboard() {
     }
   }
 
+  async function generatePlan() {
+    if (!planDescription.trim()) {
+      toast.error("Describe your event first.");
+      return;
+    }
+    setPlanning(true);
+    try {
+      const res = await api.planEvent({
+        description: planDescription.trim(),
+        guestCount: guestCount ? Number(guestCount) : undefined,
+        city: city || undefined,
+      });
+      setPlan(res);
+      setEventType(res.eventType);
+      setBudgetRange(res.budgetRange);
+      setDetails(res.details);
+    } catch {
+      toast.error("Could not generate a plan.");
+    } finally {
+      setPlanning(false);
+    }
+  }
+
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8 space-y-6">
+    <div className="space-y-6">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-semibold tracking-tight">Your event requests</h1>
+          <h2 className="font-display text-xl font-semibold tracking-tight">Your event requests</h2>
           <p className="text-muted-foreground text-sm mt-1">Post what you need and compare proposals from verified event companies.</p>
         </div>
         <Button onClick={() => setShowForm((s) => !s)}>{showForm ? "Cancel" : "Post a new request"}</Button>
@@ -95,7 +160,56 @@ export function ClientDashboard() {
       {showForm && (
         <Card>
           <CardHeader>
-            <CardTitle>What do you need organised?</CardTitle>
+            <div className="flex items-center justify-between">
+              <CardTitle>What do you need organised?</CardTitle>
+              <Dialog open={planOpen} onOpenChange={setPlanOpen}>
+                <DialogTrigger asChild>
+                  <Button type="button" size="sm" variant="outline" className="gap-1">
+                    <Sparkles className="h-4 w-4" /> Plan with AI
+                  </Button>
+                </DialogTrigger>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Describe your event</DialogTitle>
+                  </DialogHeader>
+                  <p className="text-xs text-muted-foreground">
+                    This generates a first-draft plan from a rule-based template — it isn't a live AI model call in this
+                    deployment. Review and edit everything before posting.
+                  </p>
+                  <Textarea
+                    placeholder="e.g. A 200-guest wedding reception in Bengaluru in March, need full staffing and decor"
+                    value={planDescription}
+                    onChange={(e) => setPlanDescription(e.target.value)}
+                    rows={3}
+                  />
+                  <Button onClick={generatePlan} disabled={planning}>
+                    {planning ? "Generating..." : "Generate plan"}
+                  </Button>
+                  {plan && (
+                    <div className="text-sm space-y-1 border border-border rounded-[8px] p-3 mt-2">
+                      <p>
+                        <span className="font-medium">Event type:</span> {plan.eventType}
+                      </p>
+                      <p>
+                        <span className="font-medium">Suggested roles:</span> {plan.suggestedRoles.join(", ")}
+                      </p>
+                      <p>
+                        <span className="font-medium">Budget range:</span> {plan.budgetRange}
+                      </p>
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setPlanOpen(false);
+                          setShowForm(true);
+                        }}
+                      >
+                        Use this in the form
+                      </Button>
+                    </div>
+                  )}
+                </DialogContent>
+              </Dialog>
+            </div>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleCreate} className="space-y-3">
@@ -174,7 +288,10 @@ export function ClientDashboard() {
               </CardHeader>
               <CardContent>
                 {r.details && <p className="text-sm mb-3">{r.details}</p>}
-                <p className="text-sm font-medium mb-2">Proposals ({r.bids?.length ?? 0})</p>
+                <div className="flex items-center justify-between mb-2">
+                  <p className="text-sm font-medium">Proposals ({r.bids?.length ?? 0})</p>
+                  {r.bids && r.bids.length > 1 && <CompareBidsDialog bids={r.bids} />}
+                </div>
                 {!r.bids || r.bids.length === 0 ? (
                   <p className="text-sm text-muted-foreground">No proposals yet — check back soon.</p>
                 ) : (
@@ -223,5 +340,50 @@ export function ClientDashboard() {
         </div>
       )}
     </div>
+  );
+}
+
+// Agency comparison: side-by-side view of quotes, ratings, and verification for a request's bids.
+function CompareBidsDialog({ bids }: { bids: Bid[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button size="sm" variant="outline" className="gap-1">
+          <Scale className="h-4 w-4" /> Compare
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[80vh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Compare proposals</DialogTitle>
+        </DialogHeader>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm border-collapse">
+            <thead>
+              <tr className="text-left border-b border-border">
+                <th className="py-2 pr-3">Company</th>
+                <th className="py-2 pr-3">Quote</th>
+                <th className="py-2 pr-3">Rating</th>
+                <th className="py-2 pr-3">Verified</th>
+                <th className="py-2">Message</th>
+              </tr>
+            </thead>
+            <tbody>
+              {bids.map((b) => (
+                <tr key={b.id} className="border-b border-border/50 align-top">
+                  <td className="py-2 pr-3 font-medium">{b.company?.companyName ?? "Unknown"}</td>
+                  <td className="py-2 pr-3">{b.quoteAmount != null ? `₹${b.quoteAmount.toLocaleString("en-IN")}` : "—"}</td>
+                  <td className="py-2 pr-3">
+                    <StarRating rating={b.company?.rating ?? null} count={b.company?.ratingCount} />
+                  </td>
+                  <td className="py-2 pr-3">{b.company?.verified ? "Yes" : "No"}</td>
+                  <td className="py-2 text-muted-foreground max-w-[220px]">{b.message || "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
