@@ -7,6 +7,7 @@ import { routerV2 } from "./routes-v2";
 import { adminRouter } from "./routes-admin";
 import { agentRouter } from "./routes-agent";
 import { approvalsRouter } from "./routes-approvals";
+import { cronRouter } from "./routes-cron";
 import { seed } from "./seed";
 
 // Postgres setup is async, and this file is compiled as CommonJS (no
@@ -34,6 +35,7 @@ app.use(async (_req, _res, next) => {
 app.use("/api/auth", authRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/agent", agentRouter);
+app.use("/api/cron", cronRouter);
 app.use("/api", router);
 app.use("/api", routerV2);
 app.use("/api", approvalsRouter);
