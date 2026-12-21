@@ -1,0 +1,19 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+
+# sqlite runtime files (local dev db, not source)
+backend/eventhire.db
+backend/eventhire.db-shm
+backend/eventhire.db-wal
+
+# scratch files from deployment workarounds, not part of the app
+.b64cache/
+b64/
+b64store/
+chunks/
+
+# env files
+.env
+.env.local

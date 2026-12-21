@@ -1,0 +1,108 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 42 38% 93%;
+    --foreground: 20 24% 11%;
+    --card: 42 45% 97%;
+    --card-foreground: 20 24% 11%;
+    --popover: 42 45% 97%;
+    --popover-foreground: 20 24% 11%;
+    --primary: 341 51% 29%;
+    --primary-foreground: 42 45% 97%;
+    --secondary: 38 28% 89%;
+    --secondary-foreground: 20 24% 11%;
+    --muted: 38 28% 89%;
+    --muted-foreground: 30 12% 38%;
+    --accent: 38 30% 87%;
+    --accent-foreground: 20 24% 11%;
+    --destructive: 6 72% 38%;
+    --destructive-foreground: 42 45% 97%;
+    --border: 36 26% 83%;
+    --input: 36 26% 83%;
+    --ring: 341 51% 29%;
+    --gold: 38 56% 41%;
+    --sage: 97 13% 35%;
+    --radius: 0.5rem;
+  }
+
+  .dark {
+    --background: 0 0% 3.9%;
+    --foreground: 0 0% 98%;
+    --card: 0 0% 3.9%;
+    --card-foreground: 0 0% 98%;
+    --popover: 0 0% 3.9%;
+    --popover-foreground: 0 0% 98%;
+    --primary: 0 0% 98%;
+    --primary-foreground: 0 0% 9%;
+    --secondary: 0 0% 14.9%;
+    --secondary-foreground: 0 0% 98%;
+    --muted: 0 0% 14.9%;
+    --muted-foreground: 0 0% 63.9%;
+    --accent: 0 0% 14.9%;
+    --accent-foreground: 0 0% 98%;
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 0 0% 14.9%;
+    --input: 0 0% 14.9%;
+    --ring: 0 0% 83.1%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-family: "Work Sans", ui-sans-serif, system-ui, sans-serif;
+  }
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+}
+
+@layer utilities {
+  .font-display {
+    font-family: "Fraunces", ui-serif, Georgia, serif;
+    font-optical-sizing: auto;
+  }
+  .bg-paper {
+    background-image: radial-gradient(hsl(20 24% 11% / 0.05) 1px, transparent 1px);
+    background-size: 20px 20px;
+  }
+  .text-gold {
+    color: hsl(var(--gold));
+  }
+  .bg-gold {
+    background-color: hsl(var(--gold));
+  }
+  .text-sage {
+    color: hsl(var(--sage));
+  }
+  .bg-sage {
+    background-color: hsl(var(--sage));
+  }
+  .border-l-status-open {
+    border-left-color: hsl(var(--sage));
+  }
+  .border-l-status-awarded {
+    border-left-color: hsl(var(--gold));
+  }
+  .border-l-status-closed {
+    border-left-color: hsl(var(--border));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
