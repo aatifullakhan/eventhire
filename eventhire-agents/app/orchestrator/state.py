@@ -67,6 +67,7 @@ class AgentTaskRecord(TypedDict):
 class ApprovalRequest(TypedDict):
     """Mirrors a row the orchestrator will insert into `approval_requests`."""
 
+    agent: AgentName
     action_type: str
     summary: str
     financial_impact: float | None

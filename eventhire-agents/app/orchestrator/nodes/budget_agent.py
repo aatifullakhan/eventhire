@@ -33,6 +33,7 @@ async def run(state: EventPlanState) -> dict:
     if requires_approval:
         pending_approvals.append(
             {
+                "agent": "budget_agent",
                 "action_type": "budget_commit",
                 "summary": f"Proposed total spend of \u20b9{total:,.0f} exceeds the \u20b9{AUTO_APPROVE_CEILING:,.0f} auto-approve ceiling",
                 "financial_impact": total,

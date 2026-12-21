@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.orchestrator.runner import snapshot_to_dict
+from app.orchestrator.sync import sync_new_progress
 
 router = APIRouter()
 
@@ -27,6 +28,7 @@ class ResumeRunRequest(BaseModel):
 @router.post("/runs")
 async def start_run(body: StartRunRequest, request: Request):
     graph = request.app.state.graph
+    client = request.app.state.backend_client
     run_id = str(uuid4())
     config = {"configurable": {"thread_id": run_id}}
 
@@ -45,6 +47,7 @@ async def start_run(body: StartRunRequest, request: Request):
 
     await graph.ainvoke(initial_state, config=config)
     snapshot = await graph.aget_state(config)
+    await sync_new_progress(client, run_id, body.event_request_id, 0, 0, snapshot)
     return snapshot_to_dict(run_id, snapshot)
 
 
@@ -62,11 +65,13 @@ async def get_run(run_id: str, request: Request):
 async def resume_run(run_id: str, body: ResumeRunRequest, request: Request):
     """
     Resumes a run paused at an await_* node once a human has decided on its
-    pending approval_request (the decision itself is recorded by the Node
-    backend, which is expected to call this after updating that row -- see
-    backend_client.create_approval_request).
+    pending approval_request. The decision itself is recorded by the Node
+    backend (POST /api/approvals/:id/decide), which calls this endpoint
+    right after -- this process has no independent way to learn that a
+    human made a decision, so Node telling it is the only path.
     """
     graph = request.app.state.graph
+    client = request.app.state.backend_client
     config = {"configurable": {"thread_id": run_id}}
     snapshot = await graph.aget_state(config)
     if not snapshot.values:
@@ -74,11 +79,17 @@ async def resume_run(run_id: str, body: ResumeRunRequest, request: Request):
     if not snapshot.next:
         raise HTTPException(status_code=409, detail="run_not_paused")
 
+    event_request_id = snapshot.values.get("event_request_id")
+    before_task_count = len(snapshot.values.get("task_log", []))
+    before_approval_count = len(snapshot.values.get("pending_approvals", []))
+
     if not body.approved:
         await graph.aupdate_state(config, {"workflow_state": "CANCELLED"})
         snapshot = await graph.aget_state(config)
+        await sync_new_progress(client, run_id, event_request_id, before_task_count, before_approval_count, snapshot)
         return snapshot_to_dict(run_id, snapshot)
 
     await graph.ainvoke(None, config=config)
     snapshot = await graph.aget_state(config)
+    await sync_new_progress(client, run_id, event_request_id, before_task_count, before_approval_count, snapshot)
     return snapshot_to_dict(run_id, snapshot)

@@ -11,10 +11,8 @@ notifications -- re-implementing that in Python would mean two sources of
 truth for the same business rules. The only Postgres this service owns
 directly is its own LangGraph checkpoint tables (see app/checkpointer.py).
 
-Every call carries the shared-secret header the Node backend will check
-against AGENT_SERVICE_TOKEN once backend/src/routes-agent.ts exists
-(tracked as Phase 3 -- the route doesn't exist yet, so calls here will
-404/501 until then; that's expected for a scaffold).
+Every call carries the shared-secret header the Node backend checks
+against AGENT_SERVICE_TOKEN (backend/src/agent-auth.ts).
 """
 
 from __future__ import annotations
@@ -61,29 +59,41 @@ class BackendClient:
 
     async def create_approval_request(
         self,
+        run_id: str,
+        agent: str,
         event_request_id: str | None,
         action_type: str,
         summary: str,
         financial_impact: float | None,
         payload: dict[str, Any],
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | None:
         """
-        Will call POST /api/agent/approvals once backend/src/routes-agent.ts
-        (Phase 3) exists and inserts into the `approval_requests` table
-        already scaffolded in backend/src/db.ts.
+        Persists a paused run's approval request as a real
+        `approval_requests` row via POST /api/agent/approvals, with
+        `run_id` stored on it (approval_requests.agent_run_id) so a human
+        decision can resume the right LangGraph run later. Best-effort: if
+        the Node backend is unreachable, the run still has the approval in
+        its own checkpointed state (returned to whoever is polling it) --
+        it just won't be visible to a human via the Node API until this
+        call (or a retry of it) succeeds.
         """
-        resp = await self.post(
-            "/api/agent/approvals",
-            json={
-                "eventRequestId": event_request_id,
-                "actionType": action_type,
-                "summary": summary,
-                "financialImpact": financial_impact,
-                "payload": payload,
-            },
-        )
-        resp.raise_for_status()
-        return resp.json()
+        try:
+            resp = await self.post(
+                "/api/agent/approvals",
+                json={
+                    "runId": run_id,
+                    "agent": agent,
+                    "eventRequestId": event_request_id,
+                    "actionType": action_type,
+                    "summary": summary,
+                    "financialImpact": financial_impact,
+                    "payload": payload,
+                },
+            )
+            resp.raise_for_status()
+            return resp.json()
+        except httpx.HTTPError:
+            return None
 
     async def record_agent_run_event(self, run_id: str, event: dict[str, Any]) -> None:
         """Best-effort progress ping for the live Agent Activity feed (Phase 4)."""

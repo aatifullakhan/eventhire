@@ -24,6 +24,7 @@ async def run(state: EventPlanState) -> dict:
     if has_real_flag:
         pending_approvals.append(
             {
+                "agent": "quality_safety_agent",
                 "action_type": "safety_review",
                 "summary": "Quality/Safety agent flagged items that need review before the event goes live",
                 "financial_impact": None,
