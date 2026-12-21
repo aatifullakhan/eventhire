@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { randomUUID } from "crypto";
-import { db } from "./db";
+import { dbGet, dbAll, dbRun } from "./db";
 import { requireAuth, requireRole, AuthedRequest } from "./auth";
 import { validateBody, sendValidationError, ValidationError, parsePagination } from "./validate";
 import { notify, serializeNotification } from "./notify";
@@ -12,7 +12,7 @@ export const routerV2 = Router();
 // Worker skill profiles -- languages & certifications on top of existing skills
 // =========================================================================
 
-routerV2.post("/volunteers/me/skills", requireAuth, requireRole("volunteer"), (req: AuthedRequest, res) => {
+routerV2.post("/volunteers/me/skills", requireAuth, requireRole("volunteer"), async (req: AuthedRequest, res) => {
   let body;
   try {
     body = validateBody(req.body, {
@@ -42,21 +42,21 @@ routerV2.post("/volunteers/me/skills", requireAuth, requireRole("volunteer"), (r
   }
   if (sets.length > 0) {
     params.push(req.user!.id);
-    db.prepare(`UPDATE volunteers SET ${sets.join(", ")} WHERE user_id = ?`).run(...params);
+    await dbRun(`UPDATE volunteers SET ${sets.join(", ")} WHERE user_id = ?`, params);
   }
-  res.json({ ok: true, profile: serializeVolunteerProfile(req.user!.id) });
+  res.json({ ok: true, profile: await serializeVolunteerProfile(req.user!.id) });
 });
 
 // =========================================================================
 // Direct staff hiring -- a client hires a named, verified volunteer directly
 // =========================================================================
 
-function serializeDirectOffer(o: any) {
+async function serializeDirectOffer(o: any) {
   return {
     id: o.id,
     clientUserId: o.client_user_id,
     volunteerUserId: o.volunteer_user_id,
-    volunteer: serializeVolunteerProfile(o.volunteer_user_id),
+    volunteer: await serializeVolunteerProfile(o.volunteer_user_id),
     title: o.title,
     description: o.description,
     eventName: o.event_name,
@@ -96,7 +96,7 @@ function serializeDirectHire(h: any) {
 }
 
 // A client browses verified volunteers to hire directly (no company/event needed).
-routerV2.get("/volunteers", requireAuth, requireRole("client", "company"), (req: AuthedRequest, res) => {
+routerV2.get("/volunteers", requireAuth, requireRole("client", "company"), async (req: AuthedRequest, res) => {
   const { limit, offset } = parsePagination(req.query);
   const { city, skill } = req.query as Record<string, string | undefined>;
   const clauses = ["1=1"];
@@ -110,15 +110,16 @@ routerV2.get("/volunteers", requireAuth, requireRole("client", "company"), (req:
     params.push(`%${skill}%`);
   }
   const where = clauses.join(" AND ");
-  const total = (db.prepare(`SELECT COUNT(*) as c FROM volunteers v WHERE ${where}`).get(...params) as any).c;
-  const rows = db
-    .prepare(`SELECT v.user_id FROM volunteers v WHERE ${where} ORDER BY v.rating_sum DESC LIMIT ? OFFSET ?`)
-    .all(...params, limit, offset) as any[];
-  res.json({ items: rows.map((r) => serializeVolunteerProfile(r.user_id)), total, limit, offset });
+  const total = ((await dbGet(`SELECT COUNT(*) as c FROM volunteers v WHERE ${where}`, [...params])) as any).c;
+  const rows = (await dbAll(
+    `SELECT v.user_id FROM volunteers v WHERE ${where} ORDER BY v.rating_sum DESC LIMIT ? OFFSET ?`,
+    [...params, limit, offset]
+  )) as any[];
+  res.json({ items: await Promise.all(rows.map((r) => serializeVolunteerProfile(r.user_id))), total, limit, offset });
 });
 
-routerV2.post("/volunteers/:id/offers", requireAuth, requireRole("client"), (req: AuthedRequest, res) => {
-  const volunteer = db.prepare("SELECT * FROM volunteers WHERE user_id = ?").get(req.params.id) as any;
+routerV2.post("/volunteers/:id/offers", requireAuth, requireRole("client"), async (req: AuthedRequest, res) => {
+  const volunteer = (await dbGet("SELECT * FROM volunteers WHERE user_id = ?", [req.params.id])) as any;
   if (!volunteer) return res.status(404).json({ error: "volunteer_not_found" });
   let body;
   try {
@@ -136,77 +137,79 @@ routerV2.post("/volunteers/:id/offers", requireAuth, requireRole("client"), (req
     throw e;
   }
   const id = randomUUID();
-  db.prepare(
+  await dbRun(
     `INSERT INTO direct_offers (id, client_user_id, volunteer_user_id, title, description, event_name, city, work_date, pay_amount, pay_unit)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    id,
-    req.user!.id,
-    req.params.id,
-    body.title,
-    body.description ?? "",
-    body.eventName ?? "",
-    body.city ?? "",
-    body.workDate ?? null,
-    body.payAmount ?? null,
-    body.payUnit ?? "per_event"
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      req.user!.id,
+      req.params.id,
+      body.title,
+      body.description ?? "",
+      body.eventName ?? "",
+      body.city ?? "",
+      body.workDate ?? null,
+      body.payAmount ?? null,
+      body.payUnit ?? "per_event",
+    ]
   );
   notify(String(req.params.id), "direct_offer_received", `${req.user!.name} wants to hire you directly for "${body.title}".`, {
     type: "direct_offer",
     id,
   });
-  res.status(201).json(serializeDirectOffer(db.prepare("SELECT * FROM direct_offers WHERE id = ?").get(id)));
+  res.status(201).json(await serializeDirectOffer(await dbGet("SELECT * FROM direct_offers WHERE id = ?", [id])));
 });
 
-routerV2.get("/clients/me/offers", requireAuth, requireRole("client"), (req: AuthedRequest, res) => {
-  const rows = db
-    .prepare("SELECT * FROM direct_offers WHERE client_user_id = ? ORDER BY created_at DESC")
-    .all(req.user!.id) as any[];
-  res.json(rows.map(serializeDirectOffer));
+routerV2.get("/clients/me/offers", requireAuth, requireRole("client"), async (req: AuthedRequest, res) => {
+  const rows = (await dbAll("SELECT * FROM direct_offers WHERE client_user_id = ? ORDER BY created_at DESC", [
+    req.user!.id,
+  ])) as any[];
+  res.json(await Promise.all(rows.map(serializeDirectOffer)));
 });
 
-routerV2.get("/volunteers/me/offers", requireAuth, requireRole("volunteer"), (req: AuthedRequest, res) => {
-  const rows = db
-    .prepare("SELECT * FROM direct_offers WHERE volunteer_user_id = ? ORDER BY created_at DESC")
-    .all(req.user!.id) as any[];
-  res.json(rows.map(serializeDirectOffer));
+routerV2.get("/volunteers/me/offers", requireAuth, requireRole("volunteer"), async (req: AuthedRequest, res) => {
+  const rows = (await dbAll("SELECT * FROM direct_offers WHERE volunteer_user_id = ? ORDER BY created_at DESC", [
+    req.user!.id,
+  ])) as any[];
+  res.json(await Promise.all(rows.map(serializeDirectOffer)));
 });
 
-routerV2.post("/offers/:id/accept", requireAuth, requireRole("volunteer"), (req: AuthedRequest, res) => {
-  const offer = db.prepare("SELECT * FROM direct_offers WHERE id = ?").get(req.params.id) as any;
+routerV2.post("/offers/:id/accept", requireAuth, requireRole("volunteer"), async (req: AuthedRequest, res) => {
+  const offer = (await dbGet("SELECT * FROM direct_offers WHERE id = ?", [req.params.id])) as any;
   if (!offer) return res.status(404).json({ error: "offer_not_found" });
   if (offer.volunteer_user_id !== req.user!.id) return res.status(403).json({ error: "forbidden" });
   if (offer.status !== "pending") return res.status(409).json({ error: "already_decided" });
-  db.prepare("UPDATE direct_offers SET status = 'accepted' WHERE id = ?").run(offer.id);
+  await dbRun("UPDATE direct_offers SET status = 'accepted' WHERE id = ?", [offer.id]);
   const hireId = randomUUID();
-  db.prepare(
+  await dbRun(
     `INSERT INTO direct_hires (id, offer_id, client_user_id, volunteer_user_id, title, event_name, city, work_date, pay_amount, pay_unit)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    hireId,
-    offer.id,
-    offer.client_user_id,
-    offer.volunteer_user_id,
-    offer.title,
-    offer.event_name,
-    offer.city,
-    offer.work_date,
-    offer.pay_amount,
-    offer.pay_unit
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      hireId,
+      offer.id,
+      offer.client_user_id,
+      offer.volunteer_user_id,
+      offer.title,
+      offer.event_name,
+      offer.city,
+      offer.work_date,
+      offer.pay_amount,
+      offer.pay_unit,
+    ]
   );
   notify(offer.client_user_id, "direct_offer_accepted", `Your direct hire offer for "${offer.title}" was accepted.`, {
     type: "direct_hire",
     id: hireId,
   });
-  res.json({ ok: true, hire: serializeDirectHire(db.prepare("SELECT * FROM direct_hires WHERE id = ?").get(hireId)) });
+  res.json({ ok: true, hire: serializeDirectHire(await dbGet("SELECT * FROM direct_hires WHERE id = ?", [hireId])) });
 });
 
-routerV2.post("/offers/:id/decline", requireAuth, requireRole("volunteer"), (req: AuthedRequest, res) => {
-  const offer = db.prepare("SELECT * FROM direct_offers WHERE id = ?").get(req.params.id) as any;
+routerV2.post("/offers/:id/decline", requireAuth, requireRole("volunteer"), async (req: AuthedRequest, res) => {
+  const offer = (await dbGet("SELECT * FROM direct_offers WHERE id = ?", [req.params.id])) as any;
   if (!offer) return res.status(404).json({ error: "offer_not_found" });
   if (offer.volunteer_user_id !== req.user!.id) return res.status(403).json({ error: "forbidden" });
   if (offer.status !== "pending") return res.status(409).json({ error: "already_decided" });
-  db.prepare("UPDATE direct_offers SET status = 'declined' WHERE id = ?").run(offer.id);
+  await dbRun("UPDATE direct_offers SET status = 'declined' WHERE id = ?", [offer.id]);
   notify(offer.client_user_id, "direct_offer_declined", `Your direct hire offer for "${offer.title}" was declined.`, {
     type: "direct_offer",
     id: offer.id,
@@ -214,55 +217,57 @@ routerV2.post("/offers/:id/decline", requireAuth, requireRole("volunteer"), (req
   res.json({ ok: true });
 });
 
-routerV2.get("/clients/me/direct-hires", requireAuth, requireRole("client"), (req: AuthedRequest, res) => {
-  const rows = db
-    .prepare("SELECT * FROM direct_hires WHERE client_user_id = ? ORDER BY created_at DESC")
-    .all(req.user!.id) as any[];
+routerV2.get("/clients/me/direct-hires", requireAuth, requireRole("client"), async (req: AuthedRequest, res) => {
+  const rows = (await dbAll("SELECT * FROM direct_hires WHERE client_user_id = ? ORDER BY created_at DESC", [
+    req.user!.id,
+  ])) as any[];
   res.json(rows.map(serializeDirectHire));
 });
 
-routerV2.get("/volunteers/me/direct-hires", requireAuth, requireRole("volunteer"), (req: AuthedRequest, res) => {
-  const rows = db
-    .prepare("SELECT * FROM direct_hires WHERE volunteer_user_id = ? ORDER BY created_at DESC")
-    .all(req.user!.id) as any[];
+routerV2.get("/volunteers/me/direct-hires", requireAuth, requireRole("volunteer"), async (req: AuthedRequest, res) => {
+  const rows = (await dbAll("SELECT * FROM direct_hires WHERE volunteer_user_id = ? ORDER BY created_at DESC", [
+    req.user!.id,
+  ])) as any[];
   res.json(rows.map(serializeDirectHire));
 });
 
-routerV2.post("/direct-hires/:id/checkin", requireAuth, requireRole("volunteer"), (req: AuthedRequest, res) => {
-  const hire = db.prepare("SELECT * FROM direct_hires WHERE id = ?").get(req.params.id) as any;
+routerV2.post("/direct-hires/:id/checkin", requireAuth, requireRole("volunteer"), async (req: AuthedRequest, res) => {
+  const hire = (await dbGet("SELECT * FROM direct_hires WHERE id = ?", [req.params.id])) as any;
   if (!hire) return res.status(404).json({ error: "hire_not_found" });
   if (hire.volunteer_user_id !== req.user!.id) return res.status(403).json({ error: "forbidden" });
   if (hire.status !== "hired") return res.status(409).json({ error: "already_checked_in" });
   const { photo } = req.body;
   if (!photo) return res.status(400).json({ error: "photo_required" });
-  db.prepare(
-    "UPDATE direct_hires SET status = 'checked_in', checkin_photo = ?, checkin_at = datetime('now') WHERE id = ?"
-  ).run(photo, hire.id);
+  await dbRun("UPDATE direct_hires SET status = 'checked_in', checkin_photo = ?, checkin_at = now() WHERE id = ?", [
+    photo,
+    hire.id,
+  ]);
   notify(hire.client_user_id, "direct_hire_checked_in", `Your hire checked in for "${hire.title}".`, {
     type: "direct_hire",
     id: hire.id,
   });
-  res.json({ ok: true, hire: serializeDirectHire(db.prepare("SELECT * FROM direct_hires WHERE id = ?").get(hire.id)) });
+  res.json({ ok: true, hire: serializeDirectHire(await dbGet("SELECT * FROM direct_hires WHERE id = ?", [hire.id])) });
 });
 
-routerV2.post("/direct-hires/:id/complete", requireAuth, requireRole("client"), (req: AuthedRequest, res) => {
-  const hire = db.prepare("SELECT * FROM direct_hires WHERE id = ?").get(req.params.id) as any;
+routerV2.post("/direct-hires/:id/complete", requireAuth, requireRole("client"), async (req: AuthedRequest, res) => {
+  const hire = (await dbGet("SELECT * FROM direct_hires WHERE id = ?", [req.params.id])) as any;
   if (!hire) return res.status(404).json({ error: "hire_not_found" });
   if (hire.client_user_id !== req.user!.id) return res.status(403).json({ error: "forbidden" });
   if (hire.status !== "checked_in") return res.status(409).json({ error: "not_checked_in" });
-  db.prepare("UPDATE direct_hires SET status = 'completed', completed_at = datetime('now') WHERE id = ?").run(hire.id);
+  await dbRun("UPDATE direct_hires SET status = 'completed', completed_at = now() WHERE id = ?", [hire.id]);
   notify(hire.volunteer_user_id, "direct_hire_completed", `"${hire.title}" was marked complete. Leave a review when ready.`, {
     type: "direct_hire",
     id: hire.id,
   });
-  res.json({ ok: true, hire: serializeDirectHire(db.prepare("SELECT * FROM direct_hires WHERE id = ?").get(hire.id)) });
+  res.json({ ok: true, hire: serializeDirectHire(await dbGet("SELECT * FROM direct_hires WHERE id = ?", [hire.id])) });
 });
 
-routerV2.post("/direct-hires/:id/no-show", requireAuth, requireRole("client"), (req: AuthedRequest, res) => {
-  const hire = db.prepare("SELECT * FROM direct_hires WHERE id = ?").get(req.params.id) as any;
+routerV2.post("/direct-hires/:id/no-show", requireAuth, requireRole("client"), async (req: AuthedRequest, res) => {
+  const hire = (await dbGet("SELECT * FROM direct_hires WHERE id = ?", [req.params.id])) as any;
   if (!hire) return res.status(404).json({ error: "hire_not_found" });
   if (hire.client_user_id !== req.user!.id) return res.status(403).json({ error: "forbidden" });
-  if (hire.status === "completed" || hire.status === "no_show") return res.status(409).json({ error: "cannot_mark_no_show" });
+  if (hire.status === "completed" || hire.status === "no_show")
+    return res.status(409).json({ error: "cannot_mark_no_show" });
   let body;
   try {
     body = validateBody(req.body, { reason: { type: "string", maxLength: 1000 } } as const);
@@ -270,16 +275,19 @@ routerV2.post("/direct-hires/:id/no-show", requireAuth, requireRole("client"), (
     if (e instanceof ValidationError) return sendValidationError(res, e);
     throw e;
   }
-  db.prepare("UPDATE direct_hires SET status = 'no_show', no_show_reason = ? WHERE id = ?").run(body.reason ?? null, hire.id);
+  await dbRun("UPDATE direct_hires SET status = 'no_show', no_show_reason = ? WHERE id = ?", [
+    body.reason ?? null,
+    hire.id,
+  ]);
   notify(hire.volunteer_user_id, "direct_hire_no_show", `You were marked as a no-show for "${hire.title}".`, {
     type: "direct_hire",
     id: hire.id,
   });
-  res.json({ ok: true, hire: serializeDirectHire(db.prepare("SELECT * FROM direct_hires WHERE id = ?").get(hire.id)) });
+  res.json({ ok: true, hire: serializeDirectHire(await dbGet("SELECT * FROM direct_hires WHERE id = ?", [hire.id])) });
 });
 
-routerV2.post("/direct-hires/:id/dispute", requireAuth, (req: AuthedRequest, res) => {
-  const hire = db.prepare("SELECT * FROM direct_hires WHERE id = ?").get(req.params.id) as any;
+routerV2.post("/direct-hires/:id/dispute", requireAuth, async (req: AuthedRequest, res) => {
+  const hire = (await dbGet("SELECT * FROM direct_hires WHERE id = ?", [req.params.id])) as any;
   if (!hire) return res.status(404).json({ error: "hire_not_found" });
   const isClient = req.user!.role === "client" && hire.client_user_id === req.user!.id;
   const isVolunteer = req.user!.role === "volunteer" && hire.volunteer_user_id === req.user!.id;
@@ -291,32 +299,33 @@ routerV2.post("/direct-hires/:id/dispute", requireAuth, (req: AuthedRequest, res
     if (e instanceof ValidationError) return sendValidationError(res, e);
     throw e;
   }
-  db.prepare(
-    "UPDATE direct_hires SET dispute_reason = ?, dispute_raised_by = ?, dispute_raised_at = datetime('now'), dispute_resolved_at = NULL WHERE id = ?"
-  ).run(body.reason, req.user!.id, hire.id);
+  await dbRun(
+    "UPDATE direct_hires SET dispute_reason = ?, dispute_raised_by = ?, dispute_raised_at = now(), dispute_resolved_at = NULL WHERE id = ?",
+    [body.reason, req.user!.id, hire.id]
+  );
   const otherParty = isClient ? hire.volunteer_user_id : hire.client_user_id;
   notify(otherParty, "direct_dispute_raised", `An issue was raised on "${hire.title}" -- take a look.`, {
     type: "direct_hire",
     id: hire.id,
   });
-  res.json({ ok: true, hire: serializeDirectHire(db.prepare("SELECT * FROM direct_hires WHERE id = ?").get(hire.id)) });
+  res.json({ ok: true, hire: serializeDirectHire(await dbGet("SELECT * FROM direct_hires WHERE id = ?", [hire.id])) });
 });
 
-routerV2.post("/direct-hires/:id/dispute/resolve", requireAuth, (req: AuthedRequest, res) => {
-  const hire = db.prepare("SELECT * FROM direct_hires WHERE id = ?").get(req.params.id) as any;
+routerV2.post("/direct-hires/:id/dispute/resolve", requireAuth, async (req: AuthedRequest, res) => {
+  const hire = (await dbGet("SELECT * FROM direct_hires WHERE id = ?", [req.params.id])) as any;
   if (!hire) return res.status(404).json({ error: "hire_not_found" });
   const isClient = req.user!.role === "client" && hire.client_user_id === req.user!.id;
   const isVolunteer = req.user!.role === "volunteer" && hire.volunteer_user_id === req.user!.id;
   if (!isClient && !isVolunteer) return res.status(403).json({ error: "forbidden" });
   if (!hire.dispute_reason) return res.status(409).json({ error: "no_dispute_open" });
-  db.prepare("UPDATE direct_hires SET dispute_resolved_at = datetime('now') WHERE id = ?").run(hire.id);
-  res.json({ ok: true, hire: serializeDirectHire(db.prepare("SELECT * FROM direct_hires WHERE id = ?").get(hire.id)) });
+  await dbRun("UPDATE direct_hires SET dispute_resolved_at = now() WHERE id = ?", [hire.id]);
+  res.json({ ok: true, hire: serializeDirectHire(await dbGet("SELECT * FROM direct_hires WHERE id = ?", [hire.id])) });
 });
 
-routerV2.post("/direct-reviews", requireAuth, (req: AuthedRequest, res) => {
+routerV2.post("/direct-reviews", requireAuth, async (req: AuthedRequest, res) => {
   const { directHireId, rating, comment } = req.body;
   if (!directHireId || !rating || rating < 1 || rating > 5) return res.status(400).json({ error: "invalid_body" });
-  const hire = db.prepare("SELECT * FROM direct_hires WHERE id = ?").get(directHireId) as any;
+  const hire = (await dbGet("SELECT * FROM direct_hires WHERE id = ?", [directHireId])) as any;
   if (!hire) return res.status(404).json({ error: "hire_not_found" });
 
   let toUserId: string;
@@ -330,21 +339,23 @@ routerV2.post("/direct-reviews", requireAuth, (req: AuthedRequest, res) => {
     return res.status(403).json({ error: "forbidden" });
   }
 
-  const existing = db
-    .prepare("SELECT id FROM direct_reviews WHERE direct_hire_id = ? AND from_user_id = ?")
-    .get(directHireId, req.user!.id);
+  const existing = await dbGet("SELECT id FROM direct_reviews WHERE direct_hire_id = ? AND from_user_id = ?", [
+    directHireId,
+    req.user!.id,
+  ]);
   if (existing) return res.status(409).json({ error: "already_reviewed" });
 
   const id = randomUUID();
-  db.prepare(
-    "INSERT INTO direct_reviews (id, direct_hire_id, from_user_id, to_user_id, rating, comment) VALUES (?, ?, ?, ?, ?, ?)"
-  ).run(id, directHireId, req.user!.id, toUserId, rating, comment ?? "");
+  await dbRun(
+    "INSERT INTO direct_reviews (id, direct_hire_id, from_user_id, to_user_id, rating, comment) VALUES (?, ?, ?, ?, ?, ?)",
+    [id, directHireId, req.user!.id, toUserId, rating, comment ?? ""]
+  );
 
   if (req.user!.role === "client") {
-    db.prepare("UPDATE volunteers SET rating_sum = rating_sum + ?, rating_count = rating_count + 1 WHERE user_id = ?").run(
+    await dbRun("UPDATE volunteers SET rating_sum = rating_sum + ?, rating_count = rating_count + 1 WHERE user_id = ?", [
       rating,
-      toUserId
-    );
+      toUserId,
+    ]);
   }
 
   res.status(201).json({ ok: true });
@@ -357,7 +368,7 @@ routerV2.post("/direct-reviews", requireAuth, (req: AuthedRequest, res) => {
 // client to contact/re-hire manually).
 // =========================================================================
 
-function suggestReplacements(city: string, excludeUserId: string, workDate: string | null) {
+async function suggestReplacements(city: string, excludeUserId: string, workDate: string | null) {
   const clauses = ["v.user_id != ?"];
   const params: any[] = [excludeUserId];
   if (city) {
@@ -377,34 +388,33 @@ function suggestReplacements(city: string, excludeUserId: string, workDate: stri
     params.push(workDate, workDate);
   }
   const where = clauses.join(" AND ");
-  const rows = db
-    .prepare(
-      `SELECT v.user_id FROM volunteers v
-       WHERE ${where}
-       ORDER BY (v.rating_sum * 1.0 / NULLIF(v.rating_count, 0)) DESC, v.id_verified DESC
-       LIMIT 8`
-    )
-    .all(...params) as any[];
-  return rows.map((r) => serializeVolunteerProfile(r.user_id));
+  const rows = (await dbAll(
+    `SELECT v.user_id FROM volunteers v
+     WHERE ${where}
+     ORDER BY (v.rating_sum * 1.0 / NULLIF(v.rating_count, 0)) DESC, v.id_verified DESC
+     LIMIT 8`,
+    params
+  )) as any[];
+  return Promise.all(rows.map((r) => serializeVolunteerProfile(r.user_id)));
 }
 
 // Suggest replacements for a no-show on a company-run role hire.
-routerV2.get("/hires/:id/replacements", requireAuth, requireRole("company"), (req: AuthedRequest, res) => {
-  const hire = db.prepare("SELECT * FROM hires WHERE id = ?").get(req.params.id) as any;
+routerV2.get("/hires/:id/replacements", requireAuth, requireRole("company"), async (req: AuthedRequest, res) => {
+  const hire = (await dbGet("SELECT * FROM hires WHERE id = ?", [req.params.id])) as any;
   if (!hire) return res.status(404).json({ error: "hire_not_found" });
-  const role = db.prepare("SELECT * FROM roles WHERE id = ?").get(hire.role_id) as any;
-  const event = db.prepare("SELECT * FROM events WHERE id = ?").get(role.event_id) as any;
+  const role = (await dbGet("SELECT * FROM roles WHERE id = ?", [hire.role_id])) as any;
+  const event = (await dbGet("SELECT * FROM events WHERE id = ?", [role.event_id])) as any;
   if (event.company_user_id !== req.user!.id) return res.status(403).json({ error: "forbidden" });
-  const suggestions = suggestReplacements(event.city, hire.volunteer_user_id, role.work_date);
+  const suggestions = await suggestReplacements(event.city, hire.volunteer_user_id, role.work_date);
   res.json({ items: suggestions });
 });
 
 // Suggest replacements for a no-show on a direct client hire.
-routerV2.get("/direct-hires/:id/replacements", requireAuth, requireRole("client"), (req: AuthedRequest, res) => {
-  const hire = db.prepare("SELECT * FROM direct_hires WHERE id = ?").get(req.params.id) as any;
+routerV2.get("/direct-hires/:id/replacements", requireAuth, requireRole("client"), async (req: AuthedRequest, res) => {
+  const hire = (await dbGet("SELECT * FROM direct_hires WHERE id = ?", [req.params.id])) as any;
   if (!hire) return res.status(404).json({ error: "hire_not_found" });
   if (hire.client_user_id !== req.user!.id) return res.status(403).json({ error: "forbidden" });
-  const suggestions = suggestReplacements(hire.city, hire.volunteer_user_id, hire.work_date);
+  const suggestions = await suggestReplacements(hire.city, hire.volunteer_user_id, hire.work_date);
   res.json({ items: suggestions });
 });
 
@@ -430,11 +440,11 @@ function serializeVendor(v: any) {
   };
 }
 
-function serializeVendorRequest(r: any) {
+async function serializeVendorRequest(r: any) {
   return {
     id: r.id,
     vendorId: r.vendor_id,
-    vendor: serializeVendor(db.prepare("SELECT * FROM vendors WHERE id = ?").get(r.vendor_id)),
+    vendor: serializeVendor(await dbGet("SELECT * FROM vendors WHERE id = ?", [r.vendor_id])),
     requesterUserId: r.requester_user_id,
     eventId: r.event_id,
     message: r.message,
@@ -445,7 +455,7 @@ function serializeVendorRequest(r: any) {
   };
 }
 
-routerV2.get("/vendors", (req, res) => {
+routerV2.get("/vendors", async (req, res) => {
   const { limit, offset } = parsePagination(req.query);
   const { category, city } = req.query as Record<string, string | undefined>;
   const clauses = ["1=1"];
@@ -459,15 +469,17 @@ routerV2.get("/vendors", (req, res) => {
     params.push(`%${city}%`);
   }
   const where = clauses.join(" AND ");
-  const total = (db.prepare(`SELECT COUNT(*) as c FROM vendors WHERE ${where}`).get(...params) as any).c;
-  const rows = db
-    .prepare(`SELECT * FROM vendors WHERE ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`)
-    .all(...params, limit, offset) as any[];
+  const total = ((await dbGet(`SELECT COUNT(*) as c FROM vendors WHERE ${where}`, [...params])) as any).c;
+  const rows = (await dbAll(`SELECT * FROM vendors WHERE ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`, [
+    ...params,
+    limit,
+    offset,
+  ])) as any[];
   res.json({ items: rows.map(serializeVendor), total, limit, offset, categories: VENDOR_CATEGORIES });
 });
 
 // Any company can list a vendor service it offers (keeps auth simple -- no separate vendor role).
-routerV2.post("/vendors", requireAuth, requireRole("company"), (req: AuthedRequest, res) => {
+routerV2.post("/vendors", requireAuth, requireRole("company"), async (req: AuthedRequest, res) => {
   let body;
   try {
     body = validateBody(req.body, {
@@ -483,29 +495,32 @@ routerV2.post("/vendors", requireAuth, requireRole("company"), (req: AuthedReque
     throw e;
   }
   const id = randomUUID();
-  db.prepare(
+  await dbRun(
     `INSERT INTO vendors (id, owner_user_id, category, name, description, city, price_range, contact_phone)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    id,
-    req.user!.id,
-    body.category,
-    body.name,
-    body.description ?? "",
-    body.city ?? "",
-    body.priceRange ?? "",
-    body.contactPhone ?? null
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      req.user!.id,
+      body.category,
+      body.name,
+      body.description ?? "",
+      body.city ?? "",
+      body.priceRange ?? "",
+      body.contactPhone ?? null,
+    ]
   );
-  res.status(201).json(serializeVendor(db.prepare("SELECT * FROM vendors WHERE id = ?").get(id)));
+  res.status(201).json(serializeVendor(await dbGet("SELECT * FROM vendors WHERE id = ?", [id])));
 });
 
-routerV2.get("/vendors/me/mine", requireAuth, requireRole("company"), (req: AuthedRequest, res) => {
-  const rows = db.prepare("SELECT * FROM vendors WHERE owner_user_id = ? ORDER BY created_at DESC").all(req.user!.id) as any[];
+routerV2.get("/vendors/me/mine", requireAuth, requireRole("company"), async (req: AuthedRequest, res) => {
+  const rows = (await dbAll("SELECT * FROM vendors WHERE owner_user_id = ? ORDER BY created_at DESC", [
+    req.user!.id,
+  ])) as any[];
   res.json(rows.map(serializeVendor));
 });
 
-routerV2.post("/vendors/:id/requests", requireAuth, requireRole("client", "company"), (req: AuthedRequest, res) => {
-  const vendor = db.prepare("SELECT * FROM vendors WHERE id = ?").get(req.params.id) as any;
+routerV2.post("/vendors/:id/requests", requireAuth, requireRole("client", "company"), async (req: AuthedRequest, res) => {
+  const vendor = (await dbGet("SELECT * FROM vendors WHERE id = ?", [req.params.id])) as any;
   if (!vendor) return res.status(404).json({ error: "vendor_not_found" });
   let body;
   try {
@@ -518,37 +533,40 @@ routerV2.post("/vendors/:id/requests", requireAuth, requireRole("client", "compa
     throw e;
   }
   const id = randomUUID();
-  db.prepare(
-    "INSERT INTO vendor_requests (id, vendor_id, requester_user_id, event_id, message) VALUES (?, ?, ?, ?, ?)"
-  ).run(id, vendor.id, req.user!.id, body.eventId ?? null, body.message ?? "");
+  await dbRun("INSERT INTO vendor_requests (id, vendor_id, requester_user_id, event_id, message) VALUES (?, ?, ?, ?, ?)", [
+    id,
+    vendor.id,
+    req.user!.id,
+    body.eventId ?? null,
+    body.message ?? "",
+  ]);
   notify(vendor.owner_user_id, "vendor_request_received", `A new quote request came in for "${vendor.name}".`, {
     type: "vendor_request",
     id,
   });
-  res.status(201).json(serializeVendorRequest(db.prepare("SELECT * FROM vendor_requests WHERE id = ?").get(id)));
+  res.status(201).json(await serializeVendorRequest(await dbGet("SELECT * FROM vendor_requests WHERE id = ?", [id])));
 });
 
-routerV2.get("/vendors/me/requests", requireAuth, requireRole("company"), (req: AuthedRequest, res) => {
-  const rows = db
-    .prepare(
-      `SELECT vr.* FROM vendor_requests vr JOIN vendors v ON v.id = vr.vendor_id
-       WHERE v.owner_user_id = ? ORDER BY vr.created_at DESC`
-    )
-    .all(req.user!.id) as any[];
-  res.json(rows.map(serializeVendorRequest));
+routerV2.get("/vendors/me/requests", requireAuth, requireRole("company"), async (req: AuthedRequest, res) => {
+  const rows = (await dbAll(
+    `SELECT vr.* FROM vendor_requests vr JOIN vendors v ON v.id = vr.vendor_id
+     WHERE v.owner_user_id = ? ORDER BY vr.created_at DESC`,
+    [req.user!.id]
+  )) as any[];
+  res.json(await Promise.all(rows.map(serializeVendorRequest)));
 });
 
-routerV2.get("/vendor-requests/mine", requireAuth, requireRole("client", "company"), (req: AuthedRequest, res) => {
-  const rows = db
-    .prepare("SELECT * FROM vendor_requests WHERE requester_user_id = ? ORDER BY created_at DESC")
-    .all(req.user!.id) as any[];
-  res.json(rows.map(serializeVendorRequest));
+routerV2.get("/vendor-requests/mine", requireAuth, requireRole("client", "company"), async (req: AuthedRequest, res) => {
+  const rows = (await dbAll("SELECT * FROM vendor_requests WHERE requester_user_id = ? ORDER BY created_at DESC", [
+    req.user!.id,
+  ])) as any[];
+  res.json(await Promise.all(rows.map(serializeVendorRequest)));
 });
 
-routerV2.post("/vendor-requests/:id/respond", requireAuth, requireRole("company"), (req: AuthedRequest, res) => {
-  const request = db.prepare("SELECT * FROM vendor_requests WHERE id = ?").get(req.params.id) as any;
+routerV2.post("/vendor-requests/:id/respond", requireAuth, requireRole("company"), async (req: AuthedRequest, res) => {
+  const request = (await dbGet("SELECT * FROM vendor_requests WHERE id = ?", [req.params.id])) as any;
   if (!request) return res.status(404).json({ error: "request_not_found" });
-  const vendor = db.prepare("SELECT * FROM vendors WHERE id = ?").get(request.vendor_id) as any;
+  const vendor = (await dbGet("SELECT * FROM vendors WHERE id = ?", [request.vendor_id])) as any;
   if (vendor.owner_user_id !== req.user!.id) return res.status(403).json({ error: "forbidden" });
   let body;
   try {
@@ -561,14 +579,20 @@ routerV2.post("/vendor-requests/:id/respond", requireAuth, requireRole("company"
     if (e instanceof ValidationError) return sendValidationError(res, e);
     throw e;
   }
-  db.prepare(
-    "UPDATE vendor_requests SET status = ?, quote_amount = ?, response_message = ? WHERE id = ?"
-  ).run(body.status, body.quoteAmount ?? null, body.responseMessage ?? "", request.id);
+  await dbRun("UPDATE vendor_requests SET status = ?, quote_amount = ?, response_message = ? WHERE id = ?", [
+    body.status,
+    body.quoteAmount ?? null,
+    body.responseMessage ?? "",
+    request.id,
+  ]);
   notify(request.requester_user_id, "vendor_request_responded", `"${vendor.name}" responded to your quote request.`, {
     type: "vendor_request",
     id: request.id,
   });
-  res.json({ ok: true, request: serializeVendorRequest(db.prepare("SELECT * FROM vendor_requests WHERE id = ?").get(request.id)) });
+  res.json({
+    ok: true,
+    request: await serializeVendorRequest(await dbGet("SELECT * FROM vendor_requests WHERE id = ?", [request.id])),
+  });
 });
 
 // =========================================================================
@@ -578,9 +602,21 @@ routerV2.post("/vendor-requests/:id/respond", requireAuth, requireRole("company"
 // =========================================================================
 
 const EVENT_PLAYBOOKS: Record<string, { roles: string[]; perGuestBudget: number; baseBudget: number }> = {
-  wedding: { roles: ["Ushers", "Registration desk", "Photographer assist", "Decor crew", "Catering staff"], perGuestBudget: 1800, baseBudget: 150000 },
-  corporate: { roles: ["Registration desk", "AV technician", "Ushers", "Hospitality staff"], perGuestBudget: 900, baseBudget: 60000 },
-  college: { roles: ["Volunteers", "Stage crew", "Registration desk", "Security liaison"], perGuestBudget: 400, baseBudget: 25000 },
+  wedding: {
+    roles: ["Ushers", "Registration desk", "Photographer assist", "Decor crew", "Catering staff"],
+    perGuestBudget: 1800,
+    baseBudget: 150000,
+  },
+  corporate: {
+    roles: ["Registration desk", "AV technician", "Ushers", "Hospitality staff"],
+    perGuestBudget: 900,
+    baseBudget: 60000,
+  },
+  college: {
+    roles: ["Volunteers", "Stage crew", "Registration desk", "Security liaison"],
+    perGuestBudget: 400,
+    baseBudget: 25000,
+  },
   other: { roles: ["Event staff", "Registration desk", "Ushers"], perGuestBudget: 600, baseBudget: 40000 },
 };
 
@@ -592,7 +628,7 @@ function detectEventType(text: string): string {
   return "other";
 }
 
-routerV2.post("/ai/plan-event", requireAuth, requireRole("client"), (req: AuthedRequest, res) => {
+routerV2.post("/ai/plan-event", requireAuth, requireRole("client"), async (req: AuthedRequest, res) => {
   let body: { description: string; guestCount?: number; city?: string };
   try {
     body = validateBody<{ description: string; guestCount?: number; city?: string }>(req.body, {
@@ -624,32 +660,32 @@ routerV2.post("/ai/plan-event", requireAuth, requireRole("client"), (req: Authed
 // no websocket/push infra is wired up in this deployment).
 // =========================================================================
 
-routerV2.get("/events/:id/dashboard", requireAuth, requireRole("company"), (req: AuthedRequest, res) => {
-  const event = db.prepare("SELECT * FROM events WHERE id = ?").get(req.params.id) as any;
+routerV2.get("/events/:id/dashboard", requireAuth, requireRole("company"), async (req: AuthedRequest, res) => {
+  const event = (await dbGet("SELECT * FROM events WHERE id = ?", [req.params.id])) as any;
   if (!event) return res.status(404).json({ error: "event_not_found" });
   if (event.company_user_id !== req.user!.id) return res.status(403).json({ error: "forbidden" });
 
-  const roles = db.prepare("SELECT * FROM roles WHERE event_id = ?").all(event.id) as any[];
-  const roleSummaries = roles.map((r) => {
-    const hires = db.prepare("SELECT * FROM hires WHERE role_id = ?").all(r.id) as any[];
-    const checkedIn = hires.filter((h) => h.status === "checked_in" || h.status === "completed").length;
-    const noShow = hires.filter((h) => h.status === "no_show").length;
-    return {
-      id: r.id,
-      title: r.title,
-      countNeeded: r.count_needed,
-      countHired: hires.filter((h) => h.status !== "no_show").length,
-      checkedIn,
-      noShow,
-      status: r.status,
-    };
-  });
-  const vendorRequests = db
-    .prepare("SELECT * FROM vendor_requests WHERE event_id = ?")
-    .all(event.id) as any[];
-  const milestones = db
-    .prepare("SELECT * FROM payment_milestones WHERE event_id = ? ORDER BY created_at")
-    .all(event.id) as any[];
+  const roles = (await dbAll("SELECT * FROM roles WHERE event_id = ?", [event.id])) as any[];
+  const roleSummaries = await Promise.all(
+    roles.map(async (r) => {
+      const hires = (await dbAll("SELECT * FROM hires WHERE role_id = ?", [r.id])) as any[];
+      const checkedIn = hires.filter((h) => h.status === "checked_in" || h.status === "completed").length;
+      const noShow = hires.filter((h) => h.status === "no_show").length;
+      return {
+        id: r.id,
+        title: r.title,
+        countNeeded: r.count_needed,
+        countHired: hires.filter((h) => h.status !== "no_show").length,
+        checkedIn,
+        noShow,
+        status: r.status,
+      };
+    })
+  );
+  const vendorRequests = (await dbAll("SELECT * FROM vendor_requests WHERE event_id = ?", [event.id])) as any[];
+  const milestones = (await dbAll("SELECT * FROM payment_milestones WHERE event_id = ? ORDER BY created_at", [
+    event.id,
+  ])) as any[];
 
   const totalNeeded = roleSummaries.reduce((s, r) => s + r.countNeeded, 0);
   const totalHired = roleSummaries.reduce((s, r) => s + r.countHired, 0);
@@ -702,18 +738,20 @@ function serializeMilestone(m: any) {
   };
 }
 
-routerV2.get("/events/:id/milestones", requireAuth, (req: AuthedRequest, res) => {
-  const event = db.prepare("SELECT * FROM events WHERE id = ?").get(req.params.id) as any;
+routerV2.get("/events/:id/milestones", requireAuth, async (req: AuthedRequest, res) => {
+  const event = (await dbGet("SELECT * FROM events WHERE id = ?", [req.params.id])) as any;
   if (!event) return res.status(404).json({ error: "event_not_found" });
   if (event.company_user_id !== req.user!.id && event.client_user_id !== req.user!.id) {
     return res.status(403).json({ error: "forbidden" });
   }
-  const rows = db.prepare("SELECT * FROM payment_milestones WHERE event_id = ? ORDER BY created_at").all(event.id) as any[];
+  const rows = (await dbAll("SELECT * FROM payment_milestones WHERE event_id = ? ORDER BY created_at", [
+    event.id,
+  ])) as any[];
   res.json(rows.map(serializeMilestone));
 });
 
-routerV2.post("/events/:id/milestones", requireAuth, (req: AuthedRequest, res) => {
-  const event = db.prepare("SELECT * FROM events WHERE id = ?").get(req.params.id) as any;
+routerV2.post("/events/:id/milestones", requireAuth, async (req: AuthedRequest, res) => {
+  const event = (await dbGet("SELECT * FROM events WHERE id = ?", [req.params.id])) as any;
   if (!event) return res.status(404).json({ error: "event_not_found" });
   if (event.company_user_id !== req.user!.id && event.client_user_id !== req.user!.id) {
     return res.status(403).json({ error: "forbidden" });
@@ -730,16 +768,17 @@ routerV2.post("/events/:id/milestones", requireAuth, (req: AuthedRequest, res) =
     throw e;
   }
   const id = randomUUID();
-  db.prepare(
-    "INSERT INTO payment_milestones (id, event_id, created_by_user_id, label, amount, due_date) VALUES (?, ?, ?, ?, ?, ?)"
-  ).run(id, event.id, req.user!.id, body.label, body.amount, body.dueDate ?? null);
-  res.status(201).json(serializeMilestone(db.prepare("SELECT * FROM payment_milestones WHERE id = ?").get(id)));
+  await dbRun(
+    "INSERT INTO payment_milestones (id, event_id, created_by_user_id, label, amount, due_date) VALUES (?, ?, ?, ?, ?, ?)",
+    [id, event.id, req.user!.id, body.label, body.amount, body.dueDate ?? null]
+  );
+  res.status(201).json(serializeMilestone(await dbGet("SELECT * FROM payment_milestones WHERE id = ?", [id])));
 });
 
-routerV2.post("/milestones/:id/status", requireAuth, (req: AuthedRequest, res) => {
-  const milestone = db.prepare("SELECT * FROM payment_milestones WHERE id = ?").get(req.params.id) as any;
+routerV2.post("/milestones/:id/status", requireAuth, async (req: AuthedRequest, res) => {
+  const milestone = (await dbGet("SELECT * FROM payment_milestones WHERE id = ?", [req.params.id])) as any;
   if (!milestone) return res.status(404).json({ error: "milestone_not_found" });
-  const event = db.prepare("SELECT * FROM events WHERE id = ?").get(milestone.event_id) as any;
+  const event = (await dbGet("SELECT * FROM events WHERE id = ?", [milestone.event_id])) as any;
   if (event.company_user_id !== req.user!.id && event.client_user_id !== req.user!.id) {
     return res.status(403).json({ error: "forbidden" });
   }
@@ -752,11 +791,11 @@ routerV2.post("/milestones/:id/status", requireAuth, (req: AuthedRequest, res) =
     if (e instanceof ValidationError) return sendValidationError(res, e);
     throw e;
   }
-  const releasedAt = body.status === "released" ? "datetime('now')" : "NULL";
-  db.prepare(`UPDATE payment_milestones SET status = ?, released_at = ${releasedAt} WHERE id = ?`).run(
+  const releasedAtExpr = body.status === "released" ? "now()" : "NULL";
+  await dbRun(`UPDATE payment_milestones SET status = ?, released_at = ${releasedAtExpr} WHERE id = ?`, [
     body.status,
-    milestone.id
-  );
+    milestone.id,
+  ]);
   if (body.status === "released") {
     const otherParty = req.user!.id === event.company_user_id ? event.client_user_id : event.company_user_id;
     if (otherParty) {
@@ -766,5 +805,8 @@ routerV2.post("/milestones/:id/status", requireAuth, (req: AuthedRequest, res) =
       });
     }
   }
-  res.json({ ok: true, milestone: serializeMilestone(db.prepare("SELECT * FROM payment_milestones WHERE id = ?").get(milestone.id)) });
+  res.json({
+    ok: true,
+    milestone: serializeMilestone(await dbGet("SELECT * FROM payment_milestones WHERE id = ?", [milestone.id])),
+  });
 });
