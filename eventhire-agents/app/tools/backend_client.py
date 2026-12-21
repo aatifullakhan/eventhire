@@ -103,3 +103,21 @@ class BackendClient:
             # Non-fatal: the orchestrator's own Postgres checkpoint is the
             # durable record; this is only for the UI's live feed.
             pass
+
+    async def write_workflow_state(self, event_request_id: str, to_state: str, agent: str, reason: str = "") -> None:
+        """
+        Advances event_workflow_state (and appends an event_workflow_history
+        row) for a real event_request. Best-effort for the same reason as
+        record_agent_run_event -- the graph's own checkpointed
+        `workflow_state` field is what every node actually reads and
+        branches on; this call only keeps Node's copy, which a human views,
+        in step with it.
+        """
+        try:
+            resp = await self.post(
+                f"/api/agent/events/{event_request_id}/workflow-state",
+                json={"toState": to_state, "agent": agent, "reason": reason},
+            )
+            resp.raise_for_status()
+        except httpx.HTTPError:
+            pass

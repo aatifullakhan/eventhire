@@ -47,7 +47,7 @@ async def start_run(body: StartRunRequest, request: Request):
 
     await graph.ainvoke(initial_state, config=config)
     snapshot = await graph.aget_state(config)
-    await sync_new_progress(client, run_id, body.event_request_id, 0, 0, snapshot)
+    await sync_new_progress(client, run_id, body.event_request_id, 0, 0, "INQUIRY", snapshot)
     return snapshot_to_dict(run_id, snapshot)
 
 
@@ -82,14 +82,19 @@ async def resume_run(run_id: str, body: ResumeRunRequest, request: Request):
     event_request_id = snapshot.values.get("event_request_id")
     before_task_count = len(snapshot.values.get("task_log", []))
     before_approval_count = len(snapshot.values.get("pending_approvals", []))
+    before_workflow_state = snapshot.values.get("workflow_state")
 
     if not body.approved:
         await graph.aupdate_state(config, {"workflow_state": "CANCELLED"})
         snapshot = await graph.aget_state(config)
-        await sync_new_progress(client, run_id, event_request_id, before_task_count, before_approval_count, snapshot)
+        await sync_new_progress(
+            client, run_id, event_request_id, before_task_count, before_approval_count, before_workflow_state, snapshot
+        )
         return snapshot_to_dict(run_id, snapshot)
 
     await graph.ainvoke(None, config=config)
     snapshot = await graph.aget_state(config)
-    await sync_new_progress(client, run_id, event_request_id, before_task_count, before_approval_count, snapshot)
+    await sync_new_progress(
+        client, run_id, event_request_id, before_task_count, before_approval_count, before_workflow_state, snapshot
+    )
     return snapshot_to_dict(run_id, snapshot)
