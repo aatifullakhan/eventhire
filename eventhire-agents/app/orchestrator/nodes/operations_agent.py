@@ -16,7 +16,11 @@ async def run(state: EventPlanState) -> dict:
 
     return {
         "operations_checklist": checklist,
-        "workflow_state": "PRE_EVENT_CHECKS",
+        # Node's own BOOKING state isn't set by this graph -- that's the
+        # existing bid-award flow's concern, which normally runs before an
+        # agent-assisted plan reaches this point. EVENT_PREPARATION is the
+        # closest match to "operations checklist drafted".
+        "workflow_state": "EVENT_PREPARATION",
         "task_log": [
             {
                 "agent": "operations_agent",

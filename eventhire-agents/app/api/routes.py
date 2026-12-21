@@ -37,7 +37,7 @@ async def start_run(body: StartRunRequest, request: Request):
         "guest_count": body.guest_count,
         "city": body.city,
         "event_date": body.event_date,
-        "workflow_state": "INTAKE",
+        "workflow_state": "INQUIRY",
         "requires_human_approval": False,
         "pending_approvals": [],
         "task_log": [],

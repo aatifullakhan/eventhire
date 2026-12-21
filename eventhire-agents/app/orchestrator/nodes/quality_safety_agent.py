@@ -1,6 +1,6 @@
 """
-Quality/Safety agent: final gate before an event moves from PRE_EVENT_CHECKS
-to LIVE. Flags anything that should get a human's eyes, and always adds at
+Quality/Safety agent: final gate before an event moves from EVENT_PREPARATION
+to EVENT_EXECUTION. Flags anything that should get a human's eyes, and always adds at
 least an "all clear" note so the task log never looks like this step was
 skipped.
 """
@@ -33,7 +33,7 @@ async def run(state: EventPlanState) -> dict:
 
     return {
         "safety_flags": flags,
-        "workflow_state": "LIVE" if not has_real_flag else "PRE_EVENT_CHECKS",
+        "workflow_state": "EVENT_EXECUTION" if not has_real_flag else "EVENT_PREPARATION",
         "requires_human_approval": state.get("requires_human_approval", False) or has_real_flag,
         "pending_approvals": pending_approvals,
         "task_log": [

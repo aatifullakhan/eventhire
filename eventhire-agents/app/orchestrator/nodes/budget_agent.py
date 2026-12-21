@@ -42,7 +42,10 @@ async def run(state: EventPlanState) -> dict:
 
     return {
         "budget_breakdown": breakdown,
-        "workflow_state": "BUDGET_REVIEW",
+        # PROPOSAL_COMPARISON normally; once a figure needs sign-off, the
+        # state itself should say so -- CLIENT_APPROVAL is also what the
+        # await_budget_approval pause sits in, for as long as it's paused.
+        "workflow_state": "CLIENT_APPROVAL" if requires_approval else "PROPOSAL_COMPARISON",
         "requires_human_approval": requires_approval,
         "pending_approvals": pending_approvals,
         "task_log": [

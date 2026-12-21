@@ -23,23 +23,32 @@ AgentName = Literal[
     "quality_safety_agent",
 ]
 
-# Mirrors event_workflow_state.state in backend/src/db.ts (12 lifecycle
-# states from the spec, plus CANCELLED). The orchestrator advances this as
-# nodes complete; the Node backend is the system of record for it (written
-# back via POST /api/agent/events/:id/workflow-state), not this process.
+# Must match event_workflow_state.state's CHECK constraint in
+# backend/src/db.ts EXACTLY -- the Node backend's Postgres table is the
+# system of record for this (written back via
+# POST /api/agent/events/:requestId/workflow-state, added in Phase 3), and
+# a value outside this list is a hard DB error, not a soft mismatch.
+#
+# NOTE: these names were ported from the Node DDL after Phase 2 originally
+# shipped with a different, self-invented vocabulary (INTAKE/
+# VENDOR_SOURCING/BUDGET_REVIEW/...) that was never cross-checked against
+# the table backend/src/db.ts already defined in Phase 1. This file -- not
+# the graph's own node ordering -- was corrected to match. See each node's
+# comment for how its stage maps onto Node's names; the mapping is a
+# best-effort semantic match, not a re-litigation of the graph's order.
 WorkflowState = Literal[
-    "INTAKE",
+    "INQUIRY",
+    "REQUIREMENTS_GATHERING",
     "PLANNING",
-    "VENDOR_SOURCING",
-    "STAFFING",
-    "BUDGET_REVIEW",
-    "AWAITING_APPROVAL",
-    "APPROVED",
+    "QUOTE_REQUESTS",
+    "PROPOSAL_COMPARISON",
+    "CLIENT_APPROVAL",
     "BOOKING",
-    "PRE_EVENT_CHECKS",
-    "LIVE",
-    "POST_EVENT",
-    "CLOSED",
+    "STAFFING",
+    "EVENT_PREPARATION",
+    "EVENT_EXECUTION",
+    "COMPLETION",
+    "FEEDBACK_AND_REPORT",
     "CANCELLED",
 ]
 

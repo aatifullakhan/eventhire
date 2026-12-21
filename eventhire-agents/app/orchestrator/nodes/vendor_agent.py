@@ -31,7 +31,7 @@ async def run(state: EventPlanState, client: BackendClient) -> dict:
 
     return {
         "vendor_candidates": candidates,
-        "workflow_state": "VENDOR_SOURCING",
+        "workflow_state": "QUOTE_REQUESTS",
         "task_log": [
             {
                 "agent": "vendor_agent",

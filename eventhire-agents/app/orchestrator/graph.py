@@ -44,7 +44,7 @@ async def _await_approval_noop(state: EventPlanState) -> dict:
 async def _finalize(state: EventPlanState) -> dict:
     # Real (if trivial) node so await_safety_approval always has a genuine
     # successor to pause in front of -- see module docstring.
-    return {"workflow_state": "LIVE"}
+    return {"workflow_state": "EVENT_EXECUTION"}
 
 
 def _route_after_budget(state: EventPlanState) -> str:
