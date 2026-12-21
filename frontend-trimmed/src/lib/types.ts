@@ -283,3 +283,77 @@ export interface Milestone {
   releasedAt: string | null;
   createdAt: string;
 }
+
+// ---------- Agentic event planning (AI Command Center) ----------
+
+export type WorkflowState =
+  | "INQUIRY"
+  | "REQUIREMENTS_GATHERING"
+  | "PLANNING"
+  | "QUOTE_REQUESTS"
+  | "PROPOSAL_COMPARISON"
+  | "CLIENT_APPROVAL"
+  | "BOOKING"
+  | "STAFFING"
+  | "EVENT_PREPARATION"
+  | "EVENT_EXECUTION"
+  | "COMPLETION"
+  | "FEEDBACK_AND_REPORT"
+  | "CANCELLED";
+
+export interface WorkflowHistoryEntry {
+  id: string;
+  fromState: WorkflowState | null;
+  toState: WorkflowState;
+  reason: string;
+  actor: string;
+  createdAt: string;
+}
+
+export interface RequestWorkflow {
+  state: WorkflowState | null;
+  updatedAt: string | null;
+  history: WorkflowHistoryEntry[];
+}
+
+export interface ApprovalRequest {
+  id: string;
+  eventRequestId: string | null;
+  requestedByAgent: string;
+  actionType: string;
+  summary: string;
+  financialImpact: number | null;
+  payload: Record<string, any>;
+  status: "pending" | "approved" | "rejected";
+  decidedByUserId: string | null;
+  decidedAt: string | null;
+  createdAt: string;
+}
+
+export interface AgentTask {
+  id: string;
+  toolName: string;
+  input: Record<string, any>;
+  output: Record<string, any> | null;
+  status: "running" | "completed" | "failed";
+  createdAt: string;
+}
+
+export type AgentRunStatus = "queued" | "running" | "awaiting_approval" | "completed" | "cancelled" | "failed";
+
+export interface AgentRun {
+  id: string;
+  status: AgentRunStatus;
+  agentName: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+  tasks: AgentTask[];
+}
+
+export interface AgentRunSnapshot {
+  runId: string;
+  status: AgentRunStatus | "running" | "awaiting_approval" | "completed" | "cancelled";
+  pausedAt: string[] | null;
+  state: Record<string, any>;
+}

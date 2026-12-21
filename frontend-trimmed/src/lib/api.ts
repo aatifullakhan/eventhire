@@ -1,4 +1,7 @@
 import type {
+  AgentRun,
+  AgentRunSnapshot,
+  ApprovalRequest,
   Application,
   Bid,
   CompanyProfile,
@@ -13,6 +16,7 @@ import type {
   Milestone,
   Notification,
   Paginated,
+  RequestWorkflow,
   RoleItem,
   SessionUser,
   Vendor,
@@ -245,6 +249,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ status }),
     }),
+
+  // AI Command Center -- agentic planning, approvals, and workflow tracking.
+  // These talk only to the Node backend, which proxies run-starts to the
+  // Python agent service, so there's one API origin for the frontend to know about.
+  startAgentPlan: (requestId: string) => request<AgentRunSnapshot>(`/requests/${requestId}/plan`, { method: "POST" }),
+  agentRuns: (requestId: string) => request<AgentRun[]>(`/requests/${requestId}/agent-runs`),
+  requestWorkflow: (requestId: string) => request<RequestWorkflow>(`/requests/${requestId}/workflow`),
+  approvalsMine: () => request<ApprovalRequest[]>("/approvals/mine"),
+  decideApproval: (approvalId: string, approved: boolean) =>
+    request<{ ok: boolean; approval: ApprovalRequest; resume: { ok: boolean; status?: string } }>(
+      `/approvals/${approvalId}/decide`,
+      { method: "POST", body: JSON.stringify({ approved }) }
+    ),
 };
 
 // Admin (verification review) -- gated by a shared key, not a normal session token.

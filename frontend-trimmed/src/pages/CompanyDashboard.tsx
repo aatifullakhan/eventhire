@@ -22,6 +22,7 @@ import { useAuth } from "@/lib/auth-context";
 import { CompanyVendorPanel } from "@/components/VendorMarketplace";
 import { EmergencyReplacements } from "@/components/DirectHiring";
 import { EventDashboardDialog } from "@/components/EventDashboard";
+import { ApprovalsPanel } from "@/components/ApprovalsPanel";
 
 function EventRolesPanel({ event }: { event: EventItem }) {
   const [roles, setRoles] = useState<RoleItem[]>([]);
@@ -672,6 +673,7 @@ export function CompanyDashboard() {
           <TabsTrigger value="events">My events</TabsTrigger>
           <TabsTrigger value="hires">Hires</TabsTrigger>
           <TabsTrigger value="vendors">Vendors</TabsTrigger>
+          <TabsTrigger value="approvals">Approvals</TabsTrigger>
           <TabsTrigger value="settings">Verification</TabsTrigger>
         </TabsList>
         <TabsContent value="marketplace" className="mt-4">
@@ -685,6 +687,17 @@ export function CompanyDashboard() {
         </TabsContent>
         <TabsContent value="vendors" className="mt-4">
           <CompanyVendorPanel />
+        </TabsContent>
+        <TabsContent value="approvals" className="mt-4">
+          <div className="space-y-4">
+            <div>
+              <h2 className="font-display text-xl font-semibold tracking-tight">Agent approvals</h2>
+              <p className="text-muted-foreground text-sm mt-1">
+                Budget and safety decisions the planning agents flagged on events you're running.
+              </p>
+            </div>
+            <ApprovalsPanel />
+          </div>
         </TabsContent>
         <TabsContent value="settings" className="mt-4">
           <CompanySettings />
