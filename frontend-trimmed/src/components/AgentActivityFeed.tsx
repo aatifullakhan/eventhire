@@ -5,7 +5,7 @@ import type { AgentRun, AgentTask } from "@/lib/types";
 import { Bot, CircleCheck, CircleX, Loader2 } from "lucide-react";
 
 const AGENT_LABELS: Record<string, string> = {
-  event_planner_agent: "Event Planner",
+  event_planner: "Event Planner",
   vendor_agent: "Vendor & Agency",
   staffing_agent: "Staffing",
   budget_agent: "Budget",
@@ -126,6 +126,7 @@ export function AgentActivityFeed({ requestId, onChange }: { requestId: string; 
 }
 
 function TaskRow({ task }: { task: AgentTask }) {
+  const meta = task.output?._agentMeta as { usedLlm?: boolean; note?: string | null } | undefined;
   return (
     <div className="flex items-start gap-2 border border-border rounded-[8px] p-2.5 text-sm">
       <Bot className="h-4 w-4 mt-0.5 text-muted-foreground shrink-0" />
@@ -134,10 +135,21 @@ function TaskRow({ task }: { task: AgentTask }) {
           <span className="font-medium">{agentLabel(task.toolName)}</span>
           <span className="text-xs text-muted-foreground shrink-0">{new Date(task.createdAt).toLocaleTimeString()}</span>
         </div>
-        <p className="text-muted-foreground capitalize">{actionLabel(task.toolName)}</p>
+        <div className="flex items-center gap-2">
+          <p className="text-muted-foreground capitalize">{actionLabel(task.toolName)}</p>
+          {meta && (
+            <Badge variant={meta.usedLlm ? "sage" : "outline"} className="text-[10px] px-1.5 py-0">
+              {meta.usedLlm ? "AI-generated" : "Rule-based"}
+            </Badge>
+          )}
+        </div>
         {task.output?.summary && typeof task.output.summary === "string" && (
           <p className="text-xs mt-1">{task.output.summary}</p>
         )}
+        {task.output?.comparison_summary && typeof task.output.comparison_summary === "string" && (
+          <p className="text-xs mt-1">{task.output.comparison_summary}</p>
+        )}
+        {meta?.note && <p className="text-xs mt-1 text-muted-foreground italic">{meta.note}</p>}
       </div>
     </div>
   );

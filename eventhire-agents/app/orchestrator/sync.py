@@ -39,13 +39,24 @@ async def sync_new_progress(
         # this" -- only tool_name/input/output -- so fold it into the
         # action string rather than a separate field the Node route
         # would otherwise (mis)use to set agent_runs.agent_name.
+        #
+        # Likewise, agent_tasks has no column for used_llm/note -- rather
+        # than add a migration for two small, display-only fields, fold
+        # them into output under a reserved "_agentMeta" key. This is what
+        # lets the frontend (Section 8's "clearly distinguish AI-generated
+        # suggestions [from] verified platform data") show whether a given
+        # step was real LLM reasoning or the rule-based stand-in, instead
+        # of silently losing that distinction between here and the UI.
         await client.record_agent_run_event(
             run_id,
             {
                 "eventRequestId": event_request_id,
                 "action": f"{task['agent']}.{task['action']}",
                 "input": task["input"],
-                "output": task["output"],
+                "output": {
+                    **task["output"],
+                    "_agentMeta": {"usedLlm": task["used_llm"], "note": task["note"]},
+                },
             },
         )
 

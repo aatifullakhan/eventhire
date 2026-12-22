@@ -9,6 +9,7 @@ import { agentRouter } from "./routes-agent";
 import { approvalsRouter } from "./routes-approvals";
 import { cronRouter } from "./routes-cron";
 import { seed } from "./seed";
+import { rateLimit } from "./rate-limit";
 
 // Postgres setup is async, and this file is compiled as CommonJS (no
 // top-level await). A warm serverless instance only pays this cost once --
@@ -23,7 +24,11 @@ const ready: Promise<void> = (async () => {
 })();
 
 export const app = express();
-app.use(cors());
+// FRONTEND_URL, when set, pins CORS to the actual deployed frontend origin
+// instead of allowing any origin. Left permissive by default (unset) so
+// this doesn't break local dev or a not-yet-configured deployment.
+const allowedOrigin = process.env.FRONTEND_URL;
+app.use(cors(allowedOrigin ? { origin: allowedOrigin } : undefined));
 app.get("/health", (_req, res) => res.json({ ok: true }));
 
 app.use(express.json({ limit: "8mb" })); // generous enough for a base64 check-in selfie
@@ -31,6 +36,14 @@ app.use(async (_req, _res, next) => {
   await ready;
   next();
 });
+
+// Auth endpoints: tight limit, since these are the brute-force/credential-
+// stuffing/account-enumeration surface.
+app.use("/api/auth/login", rateLimit({ windowMs: 60_000, max: 10, prefix: "login" }));
+app.use("/api/auth/signup", rateLimit({ windowMs: 60_000, max: 10, prefix: "signup" }));
+// Everything else under /api: a looser general ceiling so no single client
+// (or runaway script) can hammer the API or repeatedly re-trigger agent runs.
+app.use("/api", rateLimit({ windowMs: 60_000, max: 120, prefix: "api" }));
 
 app.use("/api/auth", authRouter);
 app.use("/api/admin", adminRouter);

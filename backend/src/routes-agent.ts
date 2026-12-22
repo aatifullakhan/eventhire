@@ -67,6 +67,19 @@ agentRouter.post("/approvals", async (req, res) => {
     if (!request) return res.status(404).json({ error: "event_request_not_found" });
   }
 
+  // Idempotency: a retried orchestrator call (network blip, at-least-once
+  // delivery from the agent service's best-effort retry logic) for the
+  // same run + action type must not create a second pending approval --
+  // the human would otherwise see (and could independently decide) two
+  // "rows" for what is really one paused decision point.
+  if (runId) {
+    const existing = await dbGet(
+      "SELECT id FROM approval_requests WHERE agent_run_id = ? AND action_type = ? AND status = 'pending'",
+      [runId, actionType]
+    );
+    if (existing) return res.status(200).json({ id: (existing as any).id, deduped: true });
+  }
+
   const id = randomUUID();
   await dbRun(
     `INSERT INTO approval_requests (id, event_request_id, agent_run_id, requested_by_agent, action_type, summary, financial_impact, payload)
