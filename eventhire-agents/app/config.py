@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     anthropic_api_key: str | None = None
     openai_api_key: str | None = None
     gemini_api_key: str | None = None
+    grok_api_key: str | None = None
 
     # Per-provider sensible default; override with LLM_MODEL if you want a
     # specific one regardless of provider default.
@@ -59,6 +60,7 @@ class Settings(BaseSettings):
             "anthropic": self.anthropic_api_key,
             "openai": self.openai_api_key,
             "gemini": self.gemini_api_key,
+            "grok": self.grok_api_key,
         }.get(self.llm_provider)
 
     @property

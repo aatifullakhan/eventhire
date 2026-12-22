@@ -13,6 +13,7 @@ DEFAULT_MODELS = {
     "anthropic": "claude-sonnet-4-5",
     "openai": "gpt-4o-mini",
     "gemini": "gemini-2.0-flash",
+    "grok": "grok-4-fast",
 }
 
 
@@ -38,6 +39,11 @@ def get_llm_provider() -> LLMProvider | None:
         from app.llm.gemini_provider import GeminiProvider
 
         return GeminiProvider(settings.gemini_api_key, model=model)
+
+    if settings.llm_provider == "grok" and settings.grok_api_key:
+        from app.llm.grok_provider import GrokProvider
+
+        return GrokProvider(settings.grok_api_key, model=model)
 
     # llm_enabled was True (a key exists for the configured provider) but
     # none of the branches above matched -- shouldn't happen given
