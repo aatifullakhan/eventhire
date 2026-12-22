@@ -18,6 +18,7 @@ import { ProfileDialog } from "@/components/ProfileDialog";
 import { MessageThread } from "@/components/MessageThread";
 import { BrowseVolunteers, ClientDirectOffers } from "@/components/DirectHiring";
 import { VendorBrowser } from "@/components/VendorMarketplace";
+import { AgentCommandCenterDialog } from "@/components/AgentCommandCenter";
 import { Sparkles, Scale } from "lucide-react";
 
 const EVENT_TYPES = ["Wedding", "Corporate", "College", "Other"];
@@ -276,9 +277,12 @@ function MyRequests() {
                   <CardTitle className="text-lg">
                     {r.eventType} · {r.city}
                   </CardTitle>
-                  <Badge variant={r.status === "open" ? "sage" : r.status === "awarded" ? "gold" : "outline"}>
-                    {r.status}
-                  </Badge>
+                  <div className="flex items-center gap-2">
+                    <AgentCommandCenterDialog requestId={r.id} requestLabel={`${r.eventType} · ${r.city}`} />
+                    <Badge variant={r.status === "open" ? "sage" : r.status === "awarded" ? "gold" : "outline"}>
+                      {r.status}
+                    </Badge>
+                  </div>
                 </div>
                 <CardDescription>
                   {r.preferredDate && <>Preferred date: {r.preferredDate} · </>}

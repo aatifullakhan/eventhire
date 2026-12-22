@@ -127,3 +127,86 @@ approvalsRouter.post("/approvals/:id/decide", requireAuth, requireRole("client",
   const updated = await dbGet("SELECT * FROM approval_requests WHERE id = ?", [approval.id]);
   res.json({ ok: true, approval: serializeApprovalRequest(updated), resume });
 });
+
+// Starts (or re-starts) an agentic planning run for one of the client's own
+// requests. A thin proxy to the Python agent service -- the frontend only
+// ever talks to this one origin, never the agent service directly, which
+// keeps auth and CORS in one place.
+approvalsRouter.post("/requests/:id/plan", requireAuth, requireRole("client"), async (req: AuthedRequest, res) => {
+  const request = (await dbGet("SELECT * FROM event_requests WHERE id = ?", [req.params.id])) as any;
+  if (!request) return res.status(404).json({ error: "request_not_found" });
+  if (request.client_user_id !== req.user!.id) return res.status(403).json({ error: "forbidden" });
+
+  const description =
+    request.details && request.details.trim().length > 0
+      ? request.details
+      : `${request.event_type} for ${request.guest_count ?? "an unspecified number of"} guests in ${request.city}`;
+
+  try {
+    const resp = await fetch(`${AGENT_SERVICE_URL}/api/agent/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        description,
+        guestCount: request.guest_count,
+        city: request.city,
+        eventDate: request.preferred_date,
+        eventRequestId: request.id,
+      }),
+    });
+    if (!resp.ok) return res.status(502).json({ error: "agent_service_error", status: resp.status });
+    const data = await resp.json();
+    res.json(data);
+  } catch {
+    res.status(503).json({ error: "agent_service_unreachable" });
+  }
+});
+
+function serializeAgentTask(t: any) {
+  return {
+    id: t.id,
+    toolName: t.tool_name,
+    input: typeof t.input === "string" ? JSON.parse(t.input || "{}") : t.input ?? {},
+    output: t.output ? (typeof t.output === "string" ? JSON.parse(t.output) : t.output) : null,
+    status: t.status,
+    createdAt: t.created_at,
+  };
+}
+
+// Agent Activity feed: every run (and its tasks) tied to a request, for
+// whoever can see that request (client, or the company awarded it).
+approvalsRouter.get("/requests/:id/agent-runs", requireAuth, async (req: AuthedRequest, res) => {
+  const requestId = String(req.params.id);
+  const canAccess = await userCanAccessRequest(req.user!.id, requestId);
+  if (!canAccess) return res.status(403).json({ error: "forbidden" });
+
+  const runs = (await dbAll("SELECT * FROM agent_runs WHERE event_request_id = ? ORDER BY created_at", [
+    requestId,
+  ])) as any[];
+
+  const tasksByRun = new Map<string, any[]>();
+  if (runs.length > 0) {
+    const placeholders = runs.map(() => "?").join(",");
+    const tasks = (await dbAll(
+      `SELECT * FROM agent_tasks WHERE agent_run_id IN (${placeholders}) ORDER BY created_at`,
+      runs.map((r) => r.id)
+    )) as any[];
+    for (const task of tasks) {
+      const list = tasksByRun.get(task.agent_run_id) ?? [];
+      list.push(task);
+      tasksByRun.set(task.agent_run_id, list);
+    }
+  }
+
+  res.json(
+    runs.map((r) => ({
+      id: r.id,
+      status: r.status,
+      agentName: r.agent_name,
+      startedAt: r.started_at,
+      completedAt: r.completed_at,
+      createdAt: r.created_at,
+      tasks: (tasksByRun.get(r.id) ?? []).map(serializeAgentTask),
+    }))
+  );
+});
