@@ -443,10 +443,23 @@ export async function migrate() {
     // are none pre-Phase-3, but future non-agent approval flows might add
     // some) shouldn't require one.
     ["approval_requests", "agent_run_id", "TEXT"],
+    // Google "sub" (the stable per-account id Google issues), set the
+    // first time a user signs in with Google -- see routes-auth.ts'
+    // POST /auth/google. Nullable: most existing accounts have none.
+    ["users", "google_id", "TEXT"],
   ];
   for (const [table, column, def] of extraColumns) {
     await pool.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${def}`);
   }
+  // A unique index (not a UNIQUE column constraint) so this is easy to
+  // re-run: multiple NULLs are fine either way, but `IF NOT EXISTS` only
+  // works on the index form.
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id) WHERE google_id IS NOT NULL`);
+  // A Google-only account never has a usable password -- signup still
+  // generates a random, never-revealed hash/salt pair for it (see
+  // POST /auth/google) rather than relaxing this to NULL, so every other
+  // query that already assumes these columns are non-null (there's only
+  // the one, in POST /auth/login) keeps working unchanged.
 
   // CREATE TABLE IF NOT EXISTS above only sets this CHECK constraint on a
   // brand-new database -- a table created before `awaiting_approval` and
