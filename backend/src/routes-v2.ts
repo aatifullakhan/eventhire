@@ -45,19 +45,25 @@ routerV2.post("/volunteers/me/skills", requireAuth, requireRole("volunteer"), as
     params.push(req.user!.id);
     await dbRun(`UPDATE volunteers SET ${sets.join(", ")} WHERE user_id = ?`, params);
   }
-  res.json({ ok: true, profile: await serializeVolunteerProfile(req.user!.id) });
+  res.json({ ok: true, profile: await serializeVolunteerProfile(req.user!.id, req.user!.id) });
 });
 
 // =========================================================================
 // Direct staff hiring -- a client hires a named, verified volunteer directly
 // =========================================================================
 
-async function serializeDirectOffer(o: any) {
+async function serializeDirectOffer(o: any, viewerId?: string) {
   return {
     id: o.id,
     clientUserId: o.client_user_id,
     volunteerUserId: o.volunteer_user_id,
-    volunteer: await serializeVolunteerProfile(o.volunteer_user_id),
+    // viewerId matters here specifically: a pending offer is not a reason
+    // to hand the client the volunteer's phone/email (that was the actual
+    // production leak -- GET /offers/sent returned a volunteer's raw
+    // contact details to a client who'd merely sent them an offer, before
+    // the volunteer had even responded). Once accepted, a direct_hires row
+    // exists and viewerCanSeeContact picks that up naturally.
+    volunteer: await serializeVolunteerProfile(o.volunteer_user_id, viewerId),
     title: o.title,
     description: o.description,
     eventName: o.event_name,
@@ -119,7 +125,12 @@ routerV2.get("/volunteers", allowAgentServiceOr(requireAuth, requireRole("client
     `SELECT v.user_id FROM volunteers v WHERE ${where} ORDER BY v.rating_sum DESC LIMIT ? OFFSET ?`,
     [...params, limit, offset]
   )) as any[];
-  res.json({ items: await Promise.all(rows.map((r) => serializeVolunteerProfile(r.user_id))), total, limit, offset });
+  res.json({
+    items: await Promise.all(rows.map((r) => serializeVolunteerProfile(r.user_id, req.user?.id))),
+    total,
+    limit,
+    offset,
+  });
 });
 
 routerV2.post("/volunteers/:id/offers", requireAuth, requireRole("client"), async (req: AuthedRequest, res) => {
@@ -161,21 +172,23 @@ routerV2.post("/volunteers/:id/offers", requireAuth, requireRole("client"), asyn
     type: "direct_offer",
     id,
   });
-  res.status(201).json(await serializeDirectOffer(await dbGet("SELECT * FROM direct_offers WHERE id = ?", [id])));
+  res.status(201).json(
+    await serializeDirectOffer(await dbGet("SELECT * FROM direct_offers WHERE id = ?", [id]), req.user!.id)
+  );
 });
 
 routerV2.get("/clients/me/offers", requireAuth, requireRole("client"), async (req: AuthedRequest, res) => {
   const rows = (await dbAll("SELECT * FROM direct_offers WHERE client_user_id = ? ORDER BY created_at DESC", [
     req.user!.id,
   ])) as any[];
-  res.json(await Promise.all(rows.map(serializeDirectOffer)));
+  res.json(await Promise.all(rows.map((r) => serializeDirectOffer(r, req.user!.id))));
 });
 
 routerV2.get("/volunteers/me/offers", requireAuth, requireRole("volunteer"), async (req: AuthedRequest, res) => {
   const rows = (await dbAll("SELECT * FROM direct_offers WHERE volunteer_user_id = ? ORDER BY created_at DESC", [
     req.user!.id,
   ])) as any[];
-  res.json(await Promise.all(rows.map(serializeDirectOffer)));
+  res.json(await Promise.all(rows.map((r) => serializeDirectOffer(r, req.user!.id))));
 });
 
 routerV2.post("/offers/:id/accept", requireAuth, requireRole("volunteer"), async (req: AuthedRequest, res) => {

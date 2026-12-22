@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { randomUUID } from "crypto";
 import { dbGet, dbAll, dbRun } from "./db";
-import { requireAuth, requireRole, AuthedRequest } from "./auth";
+import { requireAuth, requireRole, optionalAuth, AuthedRequest } from "./auth";
 import { validateBody, sendValidationError, ValidationError, parsePagination } from "./validate";
 import { notify, serializeNotification } from "./notify";
 
@@ -9,15 +9,70 @@ export const router = Router();
 
 // ---------- Serializers ----------
 
-async function serializeCompanyProfile(userId: string) {
+/**
+ * Whether `viewerId` has earned the right to see `profileUserId`'s raw
+ * email/phone. This is the fix for a real production data leak: these
+ * profile serializers used to return email+phone unconditionally, so
+ * *any* viewer -- including a fully anonymous one hitting the public
+ * GET /companies/:id or GET /volunteers/:id routes, or anyone browsing
+ * the public volunteer list -- got a stranger's contact details with no
+ * relationship between them at all.
+ *
+ * Contact info is now only included when:
+ *  - the viewer is looking at their own profile, or
+ *  - there's an actual accepted/confirmed engagement between them: an
+ *    accepted bid (client <-> company), a hire record of any status (that
+ *    table is only ever populated once an application/offer is accepted,
+ *    so any row there means a real confirmed engagement), or a direct
+ *    hire (client <-> volunteer, created only once a direct offer is
+ *    accepted -- see POST /offers/:id/respond).
+ *
+ * This deliberately does NOT look at pending bids/applications/direct
+ * offers -- a pending request is not a reason to hand over someone's
+ * phone number.
+ */
+async function viewerCanSeeContact(viewerId: string | undefined, profileUserId: string): Promise<boolean> {
+  if (!viewerId) return false;
+  if (viewerId === profileUserId) return true;
+
+  const acceptedBid = await dbGet(
+    `SELECT 1 FROM bids b
+     JOIN event_requests er ON er.id = b.request_id
+     WHERE b.status = 'accepted'
+       AND ((b.company_user_id = ? AND er.client_user_id = ?) OR (b.company_user_id = ? AND er.client_user_id = ?))
+     LIMIT 1`,
+    [profileUserId, viewerId, viewerId, profileUserId]
+  );
+  if (acceptedBid) return true;
+
+  const hire = await dbGet(
+    `SELECT 1 FROM hires h
+     JOIN roles r ON r.id = h.role_id
+     JOIN events e ON e.id = r.event_id
+     WHERE (h.volunteer_user_id = ? AND e.company_user_id = ?) OR (h.volunteer_user_id = ? AND e.company_user_id = ?)
+     LIMIT 1`,
+    [profileUserId, viewerId, viewerId, profileUserId]
+  );
+  if (hire) return true;
+
+  const directHire = await dbGet(
+    `SELECT 1 FROM direct_hires
+     WHERE (volunteer_user_id = ? AND client_user_id = ?) OR (volunteer_user_id = ? AND client_user_id = ?)
+     LIMIT 1`,
+    [profileUserId, viewerId, viewerId, profileUserId]
+  );
+  return !!directHire;
+}
+
+async function serializeCompanyProfile(userId: string, viewerId?: string) {
   const u = (await dbGet("SELECT id, name, email, phone, created_at FROM users WHERE id = ?", [userId])) as any;
   const c = (await dbGet("SELECT * FROM companies WHERE user_id = ?", [userId])) as any;
   if (!u || !c) return null;
+  const includeContact = await viewerCanSeeContact(viewerId, userId);
   return {
     id: u.id,
     name: u.name,
-    email: u.email,
-    phone: u.phone,
+    ...(includeContact ? { email: u.email, phone: u.phone } : {}),
     companyName: c.company_name,
     bio: c.bio,
     services: c.services ? c.services.split(",").filter(Boolean) : [],
@@ -30,10 +85,11 @@ async function serializeCompanyProfile(userId: string) {
   };
 }
 
-async function serializeVolunteerProfile(userId: string) {
+async function serializeVolunteerProfile(userId: string, viewerId?: string) {
   const u = (await dbGet("SELECT id, name, email, phone, created_at FROM users WHERE id = ?", [userId])) as any;
   const v = (await dbGet("SELECT * FROM volunteers WHERE user_id = ?", [userId])) as any;
   if (!u || !v) return null;
+  const includeContact = await viewerCanSeeContact(viewerId, userId);
   const experience = (await dbAll(
     `SELECT h.id as hireId, h.completed_at, h.checkin_photo, r.title, e.name as eventName, e.event_type, e.event_date,
             c.company_name,
@@ -89,8 +145,7 @@ async function serializeVolunteerProfile(userId: string) {
   return {
     id: u.id,
     name: u.name,
-    email: u.email,
-    phone: u.phone,
+    ...(includeContact ? { email: u.email, phone: u.phone } : {}),
     bio: v.bio,
     skills: v.skills ? v.skills.split(",").filter(Boolean) : [],
     languages: v.languages ? v.languages.split(",").filter(Boolean) : [],
@@ -121,8 +176,8 @@ function serializeRequest(r: any) {
   };
 }
 
-async function serializeBid(b: any) {
-  const company = await serializeCompanyProfile(b.company_user_id);
+async function serializeBid(b: any, viewerId?: string) {
+  const company = await serializeCompanyProfile(b.company_user_id, viewerId);
   return {
     id: b.id,
     requestId: b.request_id,
@@ -169,26 +224,26 @@ async function serializeRole(r: any) {
   };
 }
 
-async function serializeRoleWithEvent(r: any) {
+async function serializeRoleWithEvent(r: any, viewerId?: string) {
   const base = await serializeRole(r);
   const event = (await dbGet("SELECT * FROM events WHERE id = ?", [r.event_id])) as any;
-  const company = await serializeCompanyProfile(event.company_user_id);
+  const company = await serializeCompanyProfile(event.company_user_id, viewerId);
   return { ...base, event: serializeEvent(event), company };
 }
 
-async function serializeApplication(a: any) {
+async function serializeApplication(a: any, viewerId?: string) {
   return {
     id: a.id,
     roleId: a.role_id,
     volunteerUserId: a.volunteer_user_id,
-    volunteer: await serializeVolunteerProfile(a.volunteer_user_id),
+    volunteer: await serializeVolunteerProfile(a.volunteer_user_id, viewerId),
     message: a.message,
     status: a.status,
     createdAt: a.created_at,
   };
 }
 
-async function serializeHire(h: any) {
+async function serializeHire(h: any, viewerId?: string) {
   const role = (await dbGet("SELECT * FROM roles WHERE id = ?", [h.role_id])) as any;
   const event = (await dbGet("SELECT * FROM events WHERE id = ?", [role.event_id])) as any;
   return {
@@ -196,7 +251,7 @@ async function serializeHire(h: any) {
     roleId: h.role_id,
     role: { id: role.id, title: role.title, payAmount: role.pay_amount, payUnit: role.pay_unit, workDate: role.work_date },
     event: serializeEvent(event),
-    company: await serializeCompanyProfile(event.company_user_id),
+    company: await serializeCompanyProfile(event.company_user_id, viewerId),
     volunteerUserId: h.volunteer_user_id,
     status: h.status,
     checkinPhoto: h.checkin_photo,
@@ -272,7 +327,9 @@ router.get("/requests/mine", requireAuth, requireRole("client"), async (req: Aut
     rows.map(async (r) => ({
       ...serializeRequest(r),
       bids: await Promise.all(
-        ((await dbAll("SELECT * FROM bids WHERE request_id = ? ORDER BY created_at", [r.id])) as any[]).map(serializeBid)
+        ((await dbAll("SELECT * FROM bids WHERE request_id = ? ORDER BY created_at", [r.id])) as any[]).map((b) =>
+          serializeBid(b, req.user!.id)
+        )
       ),
     }))
   );
@@ -365,7 +422,7 @@ router.post("/requests/:id/bids", requireAuth, requireRole("company"), async (re
     type: "request",
     id: request.id,
   });
-  res.status(201).json(await serializeBid(await dbGet("SELECT * FROM bids WHERE id = ?", [id])));
+  res.status(201).json(await serializeBid(await dbGet("SELECT * FROM bids WHERE id = ?", [id]), req.user!.id));
 });
 
 router.get("/companies/me/events", requireAuth, requireRole("company"), async (req: AuthedRequest, res) => {
@@ -435,12 +492,12 @@ router.post("/events/:id/roles", requireAuth, requireRole("company"), async (req
       body.workDate ?? null,
     ]
   );
-  res.status(201).json(await serializeRoleWithEvent(await dbGet("SELECT * FROM roles WHERE id = ?", [id])));
+  res.status(201).json(await serializeRoleWithEvent(await dbGet("SELECT * FROM roles WHERE id = ?", [id]), req.user!.id));
 });
 
 router.get("/events/:id/roles", requireAuth, async (req: AuthedRequest, res) => {
   const rows = (await dbAll("SELECT * FROM roles WHERE event_id = ? ORDER BY created_at DESC", [req.params.id])) as any[];
-  res.json(await Promise.all(rows.map(serializeRoleWithEvent)));
+  res.json(await Promise.all(rows.map((r) => serializeRoleWithEvent(r, req.user!.id))));
 });
 
 router.get("/roles/:id/applications", requireAuth, requireRole("company"), async (req: AuthedRequest, res) => {
@@ -451,7 +508,7 @@ router.get("/roles/:id/applications", requireAuth, requireRole("company"), async
   const rows = (await dbAll("SELECT * FROM applications WHERE role_id = ? ORDER BY created_at", [
     req.params.id,
   ])) as any[];
-  res.json(await Promise.all(rows.map(serializeApplication)));
+  res.json(await Promise.all(rows.map((a) => serializeApplication(a, req.user!.id))));
 });
 
 router.post("/applications/:id/accept", requireAuth, requireRole("company"), async (req: AuthedRequest, res) => {
@@ -481,7 +538,7 @@ router.post("/applications/:id/accept", requireAuth, requireRole("company"), asy
     id: hireId,
   });
 
-  res.json({ ok: true, hire: await serializeHire(await dbGet("SELECT * FROM hires WHERE id = ?", [hireId])) });
+  res.json({ ok: true, hire: await serializeHire(await dbGet("SELECT * FROM hires WHERE id = ?", [hireId]), req.user!.id) });
 });
 
 router.post("/applications/:id/reject", requireAuth, requireRole("company"), async (req: AuthedRequest, res) => {
@@ -514,7 +571,7 @@ router.get("/companies/me/hires", requireAuth, requireRole("company"), async (re
      ORDER BY h.created_at DESC LIMIT ? OFFSET ?`,
     [req.user!.id, limit, offset]
   )) as any[];
-  res.json({ items: await Promise.all(rows.map(serializeHire)), total, limit, offset });
+  res.json({ items: await Promise.all(rows.map((h) => serializeHire(h, req.user!.id))), total, limit, offset });
 });
 
 router.post("/hires/:id/complete", requireAuth, requireRole("company"), async (req: AuthedRequest, res) => {
@@ -529,7 +586,7 @@ router.post("/hires/:id/complete", requireAuth, requireRole("company"), async (r
     type: "hire",
     id: hire.id,
   });
-  res.json({ ok: true, hire: await serializeHire(await dbGet("SELECT * FROM hires WHERE id = ?", [hire.id])) });
+  res.json({ ok: true, hire: await serializeHire(await dbGet("SELECT * FROM hires WHERE id = ?", [hire.id]), req.user!.id) });
 });
 
 // A company marks a hired volunteer as a no-show -- e.g. they never checked in on the day.
@@ -554,7 +611,7 @@ router.post("/hires/:id/no-show", requireAuth, requireRole("company"), async (re
     type: "hire",
     id: hire.id,
   });
-  res.json({ ok: true, hire: await serializeHire(await dbGet("SELECT * FROM hires WHERE id = ?", [hire.id])) });
+  res.json({ ok: true, hire: await serializeHire(await dbGet("SELECT * FROM hires WHERE id = ?", [hire.id]), req.user!.id) });
 });
 
 // Either side (company or the hired volunteer) can flag an issue on a hire for review.
@@ -582,7 +639,7 @@ router.post("/hires/:id/dispute", requireAuth, async (req: AuthedRequest, res) =
     type: "hire",
     id: hire.id,
   });
-  res.json({ ok: true, hire: await serializeHire(await dbGet("SELECT * FROM hires WHERE id = ?", [hire.id])) });
+  res.json({ ok: true, hire: await serializeHire(await dbGet("SELECT * FROM hires WHERE id = ?", [hire.id]), req.user!.id) });
 });
 
 router.post("/hires/:id/dispute/resolve", requireAuth, async (req: AuthedRequest, res) => {
@@ -595,12 +652,12 @@ router.post("/hires/:id/dispute/resolve", requireAuth, async (req: AuthedRequest
   if (!isCompany && !isVolunteer) return res.status(403).json({ error: "forbidden" });
   if (!hire.dispute_reason) return res.status(409).json({ error: "no_dispute_open" });
   await dbRun("UPDATE hires SET dispute_resolved_at = now() WHERE id = ?", [hire.id]);
-  res.json({ ok: true, hire: await serializeHire(await dbGet("SELECT * FROM hires WHERE id = ?", [hire.id])) });
+  res.json({ ok: true, hire: await serializeHire(await dbGet("SELECT * FROM hires WHERE id = ?", [hire.id]), req.user!.id) });
 });
 
 // ---------- Volunteer ----------
 
-router.get("/roles/open", requireAuth, requireRole("volunteer"), async (req, res) => {
+router.get("/roles/open", requireAuth, requireRole("volunteer"), async (req: AuthedRequest, res) => {
   const { limit, offset } = parsePagination(req.query);
   const { city, minPay, maxPay } = req.query as Record<string, string | undefined>;
   const clauses = ["status = 'open'"];
@@ -624,7 +681,7 @@ router.get("/roles/open", requireAuth, requireRole("volunteer"), async (req, res
     limit,
     offset,
   ])) as any[];
-  res.json({ items: await Promise.all(rows.map(serializeRoleWithEvent)), total, limit, offset });
+  res.json({ items: await Promise.all(rows.map((r) => serializeRoleWithEvent(r, req.user!.id))), total, limit, offset });
 });
 
 router.post("/roles/:id/apply", requireAuth, requireRole("volunteer"), async (req: AuthedRequest, res) => {
@@ -655,7 +712,7 @@ router.post("/roles/:id/apply", requireAuth, requireRole("volunteer"), async (re
     type: "role",
     id: role.id,
   });
-  res.status(201).json(await serializeApplication(await dbGet("SELECT * FROM applications WHERE id = ?", [id])));
+  res.status(201).json(await serializeApplication(await dbGet("SELECT * FROM applications WHERE id = ?", [id]), req.user!.id));
 });
 
 router.get("/volunteers/me/applications", requireAuth, requireRole("volunteer"), async (req: AuthedRequest, res) => {
@@ -670,8 +727,8 @@ router.get("/volunteers/me/applications", requireAuth, requireRole("volunteer"),
   res.json({
     items: await Promise.all(
       rows.map(async (a) => ({
-        ...(await serializeApplication(a)),
-        roleDetail: await serializeRoleWithEvent(await dbGet("SELECT * FROM roles WHERE id = ?", [a.role_id])),
+        ...(await serializeApplication(a, req.user!.id)),
+        roleDetail: await serializeRoleWithEvent(await dbGet("SELECT * FROM roles WHERE id = ?", [a.role_id]), req.user!.id),
       }))
     ),
     total,
@@ -688,7 +745,7 @@ router.get("/volunteers/me/hires", requireAuth, requireRole("volunteer"), async 
     limit,
     offset,
   ])) as any[];
-  res.json({ items: await Promise.all(rows.map(serializeHire)), total, limit, offset });
+  res.json({ items: await Promise.all(rows.map((h) => serializeHire(h, req.user!.id))), total, limit, offset });
 });
 
 router.post("/hires/:id/checkin", requireAuth, requireRole("volunteer"), async (req: AuthedRequest, res) => {
@@ -705,14 +762,14 @@ router.post("/hires/:id/checkin", requireAuth, requireRole("volunteer"), async (
   const role = (await dbGet("SELECT * FROM roles WHERE id = ?", [hire.role_id])) as any;
   const event = (await dbGet("SELECT * FROM events WHERE id = ?", [role.event_id])) as any;
   notify(event.company_user_id, "checked_in", `A volunteer checked in for "${role.title}".`, { type: "hire", id: hire.id });
-  res.json({ ok: true, hire: await serializeHire(await dbGet("SELECT * FROM hires WHERE id = ?", [hire.id])) });
+  res.json({ ok: true, hire: await serializeHire(await dbGet("SELECT * FROM hires WHERE id = ?", [hire.id]), req.user!.id) });
 });
 
 router.post("/volunteers/me/photo", requireAuth, requireRole("volunteer"), async (req: AuthedRequest, res) => {
   const { photo } = req.body;
   if (!photo) return res.status(400).json({ error: "photo_required" });
   await dbRun("UPDATE volunteers SET profile_photo = ? WHERE user_id = ?", [photo, req.user!.id]);
-  res.json({ ok: true, profile: await serializeVolunteerProfile(req.user!.id) });
+  res.json({ ok: true, profile: await serializeVolunteerProfile(req.user!.id, req.user!.id) });
 });
 
 // A volunteer submits an ID document for review -- moves them into the review queue.
@@ -732,7 +789,7 @@ router.post("/volunteers/me/verification", requireAuth, requireRole("volunteer")
     "UPDATE volunteers SET id_doc_type = ?, id_doc_number = ?, id_doc_photo = ?, id_verification_status = 'pending' WHERE user_id = ?",
     [body.docType, body.docNumber, body.docPhoto, req.user!.id]
   );
-  res.json({ ok: true, profile: await serializeVolunteerProfile(req.user!.id) });
+  res.json({ ok: true, profile: await serializeVolunteerProfile(req.user!.id, req.user!.id) });
 });
 
 // A company submits its registration details for verification.
@@ -751,7 +808,7 @@ router.post("/companies/me/verification", requireAuth, requireRole("company"), a
     "UPDATE companies SET verification_note = ?, verification_doc = ?, verification_status = 'pending' WHERE user_id = ?",
     [body.note, body.docPhoto ?? null, req.user!.id]
   );
-  res.json({ ok: true, profile: await serializeCompanyProfile(req.user!.id) });
+  res.json({ ok: true, profile: await serializeCompanyProfile(req.user!.id, req.user!.id) });
 });
 
 // ---------- Reviews (either side, after a hire is complete) ----------
@@ -804,22 +861,29 @@ router.post("/reviews", requireAuth, async (req: AuthedRequest, res) => {
 });
 
 // ---------- Public profiles ----------
+// These routes are intentionally public (no requireAuth) -- anyone should
+// be able to view a company's or volunteer's profile to decide whether to
+// work with them. optionalAuth just lets the serializer know *who*, if
+// anyone, is asking, so it can decide whether contact info (email/phone)
+// should be included -- see viewerCanSeeContact above. An anonymous
+// visitor, or one with no real relationship to this profile, never gets
+// email/phone back, regardless of what's rendered in the frontend.
 
-router.get("/companies/:id", async (req, res) => {
-  const profile = await serializeCompanyProfile(req.params.id);
+router.get("/companies/:id", optionalAuth, async (req: AuthedRequest, res) => {
+  const profile = await serializeCompanyProfile(String(req.params.id), req.user?.id);
   if (!profile) return res.status(404).json({ error: "not_found" });
   res.json(profile);
 });
 
-router.get("/volunteers/:id", async (req, res) => {
-  const profile = await serializeVolunteerProfile(req.params.id);
+router.get("/volunteers/:id", optionalAuth, async (req: AuthedRequest, res) => {
+  const profile = await serializeVolunteerProfile(String(req.params.id), req.user?.id);
   if (!profile) return res.status(404).json({ error: "not_found" });
   res.json(profile);
 });
 
-router.get("/companies", async (_req, res) => {
+router.get("/companies", optionalAuth, async (req: AuthedRequest, res) => {
   const rows = (await dbAll("SELECT user_id FROM companies")) as any[];
-  res.json(await Promise.all(rows.map((r) => serializeCompanyProfile(r.user_id))));
+  res.json(await Promise.all(rows.map((r) => serializeCompanyProfile(r.user_id, req.user?.id))));
 });
 
 // ---------- Messaging (on a bid thread or an application thread) ----------
