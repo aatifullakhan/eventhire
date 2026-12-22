@@ -1,7 +1,10 @@
+import { motion } from "framer-motion";
+import { fadeInUp } from "@/lib/motion";
+
 export function Terms() {
   return (
     <div className="min-h-screen bg-background px-6 py-12">
-      <div className="mx-auto max-w-2xl space-y-6">
+      <motion.div className="mx-auto max-w-2xl space-y-6" initial="hidden" animate="show" variants={fadeInUp}>
         <div>
           <a href="#" className="text-sm text-muted-foreground hover:text-foreground">
             ← Back to EventHire
@@ -45,7 +48,7 @@ export function Terms() {
           <h2 className="font-display text-lg font-semibold pt-2">Contact</h2>
           <p>Questions about these terms can be sent to aatifullakhan2210@gmail.com.</p>
         </section>
-      </div>
+      </motion.div>
     </div>
   );
 }

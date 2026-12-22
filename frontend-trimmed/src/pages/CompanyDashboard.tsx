@@ -13,6 +13,7 @@ import type { Application, CompanyProfile, EventItem, EventRequest, Hire, RoleIt
 import { StarRating } from "@/components/StarRating";
 import { toast } from "sonner";
 import { Search, BadgeCheck } from "lucide-react";
+import { PageFade } from "@/components/PageFade";
 import { ListSkeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/EmptyState";
 import { MessageThread } from "@/components/MessageThread";
@@ -662,7 +663,7 @@ function CompanySettings() {
 
 export function CompanyDashboard() {
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8 space-y-6">
+    <PageFade className="mx-auto max-w-4xl px-4 py-8 space-y-6">
       <div>
         <h1 className="font-display text-2xl font-semibold tracking-tight">Company dashboard</h1>
         <p className="text-muted-foreground text-sm mt-1">Win client work, plan events, and hire verified volunteers or staff.</p>
@@ -703,6 +704,6 @@ export function CompanyDashboard() {
           <CompanySettings />
         </TabsContent>
       </Tabs>
-    </div>
+    </PageFade>
   );
 }

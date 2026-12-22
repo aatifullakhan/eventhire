@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { MotionConfig } from "framer-motion";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
 import { Toaster } from "@/components/ui/sonner";
 import { AppHeader } from "@/components/AppHeader";
@@ -72,10 +73,12 @@ export default function App() {
   const [showSplash, setShowSplash] = useState(true);
 
   return (
-    <AuthProvider>
-      {showSplash && <SplashScreen onDone={() => setShowSplash(false)} />}
-      <Shell />
-      <Toaster position="top-center" />
-    </AuthProvider>
+    <MotionConfig reducedMotion="user">
+      <AuthProvider>
+        {showSplash && <SplashScreen onDone={() => setShowSplash(false)} />}
+        <Shell />
+        <Toaster position="top-center" />
+      </AuthProvider>
+    </MotionConfig>
   );
 }
