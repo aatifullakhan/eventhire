@@ -457,4 +457,69 @@ export async function migrate() {
     `ALTER TABLE agent_runs ADD CONSTRAINT agent_runs_status_check
      CHECK (status IN ('queued','running','awaiting_approval','completed','cancelled','failed'))`
   );
+
+  await enableRowLevelSecurity();
+}
+
+// ---------------------------------------------------------------------------
+// Row Level Security.
+//
+// This app's own connection (this pool, using DATABASE_URL) is expected to
+// authenticate as Supabase's `postgres` superuser or `service_role` --
+// both of which have BYPASSRLS and are completely unaffected by any of
+// this. Every authorization decision the app makes (who can see whose
+// email/phone, who can decide whose approval, etc.) is already enforced
+// in the route layer (see viewerCanSeeContact in routes.ts) and stays
+// exactly as it is.
+//
+// What this protects against is a *different* door into the same
+// database: Supabase auto-exposes every table in the `public` schema
+// through its own PostgREST REST API (and GraphQL), reachable with just
+// the project's `anon` key -- a key that's meant to be public/embeddable
+// and is not a secret. A table with RLS disabled is, by Postgres/
+// PostgREST's own default, fully readable (often writable) through that
+// API by anyone holding that key, completely bypassing every check this
+// app's Express routes make. This app has no Supabase Auth session and
+// no per-row ownership column scheme built around `auth.uid()`, so there
+// is no meaningful "authenticated user can see their own row" policy to
+// write here -- the right default is simply: nothing is reachable via
+// that API at all. Enabling RLS with zero policies does exactly that
+// (default-deny for every role except one with BYPASSRLS), with no
+// effect on this app's own queries.
+//
+// Idempotent and cheap to re-run: ENABLE ROW LEVEL SECURITY on a table
+// that already has it enabled is a harmless no-op, so this runs on every
+// cold start the same way the rest of `migrate()` does.
+async function enableRowLevelSecurity() {
+  const tables = [
+    "users",
+    "sessions",
+    "companies",
+    "volunteers",
+    "event_requests",
+    "bids",
+    "events",
+    "roles",
+    "applications",
+    "hires",
+    "reviews",
+    "messages",
+    "notifications",
+    "direct_offers",
+    "direct_hires",
+    "direct_reviews",
+    "vendors",
+    "vendor_requests",
+    "payment_milestones",
+    "event_workflow_state",
+    "event_workflow_history",
+    "approval_requests",
+    "agent_runs",
+    "agent_tasks",
+    "audit_logs",
+    "reminder_log",
+  ];
+  for (const table of tables) {
+    await pool.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+  }
 }
