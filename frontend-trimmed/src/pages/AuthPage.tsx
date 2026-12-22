@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth-context";
 import type { Role } from "@/lib/types";
 import { ApiError } from "@/lib/api";
 import { PhotoCapture } from "@/components/PhotoCapture";
+import { GoogleSignInButton } from "@/components/GoogleSignInButton";
 
 const ROLE_COPY: Record<Role, { title: string; blurb: string; panel: string }> = {
   client: {
@@ -36,11 +37,16 @@ export function AuthPage({
   initialMode?: "login" | "signup";
   onBack: () => void;
 }) {
-  const { login, signup } = useAuth();
+  const { login, signup, loginWithGoogle } = useAuth();
   const [mode, setMode] = useState<"login" | "signup">(initialMode);
   const [role, setRole] = useState<Role>(initialRole);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Set only when a brand-new Google sign-in needs a role before the
+  // account can be created -- see loginWithGoogle's needsRole response.
+  const [googlePendingCredential, setGooglePendingCredential] = useState<string | null>(null);
+  const [googlePendingName, setGooglePendingName] = useState<string | null>(null);
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -52,6 +58,25 @@ export function AuthPage({
   const [bio, setBio] = useState("");
   const [skills, setSkills] = useState("");
   const [profilePhoto, setProfilePhoto] = useState<string | null>(null);
+
+  async function handleGoogleCredential(credential: string, chosenRole?: Role) {
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await loginWithGoogle(credential, chosenRole);
+      if ("needsRole" in res) {
+        // First time we've seen this Google account -- stash the
+        // credential and ask which of the three roles they are, then
+        // resubmit with the same credential once they pick.
+        setGooglePendingCredential(credential);
+        setGooglePendingName(res.name);
+      }
+    } catch {
+      setError("Couldn't sign in with Google. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -108,19 +133,64 @@ export function AuthPage({
             EventHire
           </button>
 
-          <h1 className="font-display text-2xl font-semibold">
-            {mode === "login" ? "Welcome back" : "Create your account"}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">{ROLE_COPY[role].blurb}</p>
+          {googlePendingCredential ? (
+            <>
+              <h1 className="font-display text-2xl font-semibold">One more thing, {googlePendingName}</h1>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Which of these are you? You can fill in the rest of your profile afterwards.
+              </p>
+              <div className="mt-6 space-y-3">
+                {(Object.keys(ROLE_COPY) as Role[]).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    disabled={loading}
+                    onClick={() => handleGoogleCredential(googlePendingCredential, r)}
+                    className="w-full rounded-md border border-border px-4 py-3 text-left transition-colors hover:border-primary hover:bg-accent disabled:opacity-60"
+                  >
+                    <span className="font-medium">{ROLE_COPY[r].title}</span>
+                    <span className="mt-0.5 block text-sm text-muted-foreground">{ROLE_COPY[r].blurb}</span>
+                  </button>
+                ))}
+              </div>
+              {error && <p className="mt-4 text-sm text-destructive">{error}</p>}
+              <button
+                type="button"
+                onClick={() => setGooglePendingCredential(null)}
+                className="mt-6 text-sm text-muted-foreground hover:text-foreground"
+              >
+                Cancel
+              </button>
+            </>
+          ) : (
+            <>
+              <h1 className="font-display text-2xl font-semibold">
+                {mode === "login" ? "Welcome back" : "Create your account"}
+              </h1>
+              <p className="mt-1 text-sm text-muted-foreground">{ROLE_COPY[role].blurb}</p>
 
-          <Tabs value={mode} onValueChange={(v) => setMode(v as "login" | "signup")} className="mt-6 mb-5">
-            <TabsList className="grid grid-cols-2 w-full">
-              <TabsTrigger value="signup">Sign up</TabsTrigger>
-              <TabsTrigger value="login">Log in</TabsTrigger>
-            </TabsList>
-          </Tabs>
+              <div className="mt-6">
+                <GoogleSignInButton
+                  text={mode === "login" ? "signin_with" : "signup_with"}
+                  onCredential={(credential) => handleGoogleCredential(credential)}
+                />
+              </div>
+              <div className="my-5 flex items-center gap-3 text-xs text-muted-foreground">
+                <span className="h-px flex-1 bg-border" />
+                or continue with email
+                <span className="h-px flex-1 bg-border" />
+              </div>
 
-          {mode === "signup" && (
+              <Tabs value={mode} onValueChange={(v) => setMode(v as "login" | "signup")} className="mb-5">
+                <TabsList className="grid grid-cols-2 w-full">
+                  <TabsTrigger value="signup">Sign up</TabsTrigger>
+                  <TabsTrigger value="login">Log in</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            </>
+          )}
+
+          {!googlePendingCredential && mode === "signup" && (
             <div className="mb-5">
               <Label className="mb-2 block">I am a...</Label>
               <div className="flex gap-1 border-b border-border">

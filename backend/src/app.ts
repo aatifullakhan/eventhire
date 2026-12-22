@@ -41,6 +41,7 @@ app.use(async (_req, _res, next) => {
 // stuffing/account-enumeration surface.
 app.use("/api/auth/login", rateLimit({ windowMs: 60_000, max: 10, prefix: "login" }));
 app.use("/api/auth/signup", rateLimit({ windowMs: 60_000, max: 10, prefix: "signup" }));
+app.use("/api/auth/google", rateLimit({ windowMs: 60_000, max: 10, prefix: "google-auth" }));
 // Everything else under /api: a looser general ceiling so no single client
 // (or runaway script) can hammer the API or repeatedly re-trigger agent runs.
 app.use("/api", rateLimit({ windowMs: 60_000, max: 120, prefix: "api" }));

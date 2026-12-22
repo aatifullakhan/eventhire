@@ -86,6 +86,11 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }),
   me: () => request<{ user: SessionUser }>("/auth/me"),
+  googleSignIn: (credential: string, role?: string) =>
+    request<{ token: string; user: SessionUser } | { needsRole: true; name: string; email: string }>("/auth/google", {
+      method: "POST",
+      body: JSON.stringify(role ? { credential, role } : { credential }),
+    }),
 
   // Client
   createRequest: (payload: Record<string, unknown>) =>
