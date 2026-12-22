@@ -16,8 +16,8 @@ adminRouter.get("/verifications", async (_req, res) => {
   const pendingCompanyRows = (await dbAll(
     "SELECT user_id FROM companies WHERE verification_status = 'pending'"
   )) as any[];
-  const pendingVolunteers = await Promise.all(pendingVolunteerRows.map((r) => serializeVolunteerProfile(r.user_id)));
-  const pendingCompanies = await Promise.all(pendingCompanyRows.map((r) => serializeCompanyProfile(r.user_id)));
+  const pendingVolunteers = await Promise.all(pendingVolunteerRows.map((r) => serializeVolunteerProfile(r.user_id, r.user_id)));
+  const pendingCompanies = await Promise.all(pendingCompanyRows.map((r) => serializeCompanyProfile(r.user_id, r.user_id)));
   res.json({ volunteers: pendingVolunteers, companies: pendingCompanies });
 });
 
@@ -42,7 +42,7 @@ adminRouter.post("/volunteers/:id/verify", async (req, res) => {
     body.status === "verified" ? "Your ID was verified." : "Your ID verification was declined -- you can resubmit.",
     { type: "profile", id: req.params.id }
   );
-  res.json({ ok: true, profile: await serializeVolunteerProfile(req.params.id) });
+  res.json({ ok: true, profile: await serializeVolunteerProfile(req.params.id, req.params.id) });
 });
 
 adminRouter.post("/companies/:id/verify", async (req, res) => {
@@ -66,5 +66,5 @@ adminRouter.post("/companies/:id/verify", async (req, res) => {
     body.status === "verified" ? "Your company was verified." : "Your company verification was declined -- you can resubmit.",
     { type: "profile", id: req.params.id }
   );
-  res.json({ ok: true, profile: await serializeCompanyProfile(req.params.id) });
+  res.json({ ok: true, profile: await serializeCompanyProfile(req.params.id, req.params.id) });
 });

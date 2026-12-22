@@ -37,6 +37,28 @@ export async function requireAuth(req: AuthedRequest, res: Response, next: NextF
   next();
 }
 
+/**
+ * Like requireAuth, but never rejects the request -- it just populates
+ * req.user when a valid token is present, leaving it undefined otherwise.
+ * For routes that are genuinely public (profile pages, browse listings)
+ * but still need to know who's asking, so a logged-in viewer who has
+ * actually earned visibility into contact details (see
+ * viewerCanSeeContact in routes.ts) gets them, while an anonymous or
+ * unrelated viewer does not.
+ */
+export async function optionalAuth(req: AuthedRequest, _res: Response, next: NextFunction) {
+  const header = req.header("authorization") || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : undefined;
+  if (token) {
+    const session = (await dbGet("SELECT * FROM sessions WHERE token = ?", [token])) as any;
+    if (session) {
+      const user = (await dbGet("SELECT id, role, name, email FROM users WHERE id = ?", [session.user_id])) as any;
+      if (user) req.user = user;
+    }
+  }
+  next();
+}
+
 export function requireRole(...roles: string[]) {
   return (req: AuthedRequest, res: Response, next: NextFunction) => {
     if (!req.user || !roles.includes(req.user.role)) {
