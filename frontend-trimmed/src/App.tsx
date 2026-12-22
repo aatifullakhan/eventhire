@@ -2,6 +2,7 @@ import { useState } from "react";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
 import { Toaster } from "@/components/ui/sonner";
 import { AppHeader } from "@/components/AppHeader";
+import { SplashScreen } from "@/components/SplashScreen";
 import { Landing } from "@/pages/Landing";
 import { AuthPage } from "@/pages/AuthPage";
 import { ClientDashboard } from "@/pages/ClientDashboard";
@@ -55,8 +56,11 @@ function Shell() {
 }
 
 export default function App() {
+  const [showSplash, setShowSplash] = useState(true);
+
   return (
     <AuthProvider>
+      {showSplash && <SplashScreen onDone={() => setShowSplash(false)} />}
       <Shell />
       <Toaster position="top-center" />
     </AuthProvider>
