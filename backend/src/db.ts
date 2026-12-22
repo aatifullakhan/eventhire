@@ -404,6 +404,20 @@ export async function migrate() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_audit_logs_entity ON audit_logs(entity_type, entity_id);
+
+    -- ---------- Scheduled jobs: dedupe log for reminders a cron job has already sent ----------
+    -- A cron job runs repeatedly (every few hours); without this, the same
+    -- "quote still pending" or "event in 2 days" reminder would be re-sent
+    -- on every run. (reminder_type, entity_id) is unique, so a job can
+    -- attempt the same reminder on every tick and rely on ON CONFLICT DO
+    -- NOTHING to make each one a no-op after the first.
+    CREATE TABLE IF NOT EXISTS reminder_log (
+      id TEXT PRIMARY KEY,
+      reminder_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (reminder_type, entity_id)
+    );
   `);
 
   // Columns added after the initial release.
