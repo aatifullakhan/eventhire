@@ -353,32 +353,42 @@ function MyProfile() {
 
   return (
     <div className="space-y-4">
-      <Card>
-        <CardHeader>
-          <div className="flex items-start gap-3">
-            {profile.profilePhoto && (
-              <img src={profile.profilePhoto} alt="" className="h-14 w-14 rounded-full object-cover border" />
-            )}
-            <div>
-              <div className="flex items-center gap-2">
-                <CardTitle>{profile.name}</CardTitle>
-                {profile.idVerified && (
-                  <Badge variant="outline" className="gap-1">
-                    <BadgeCheck className="h-3 w-3" /> ID verified
-                  </Badge>
-                )}
+      <Card className="overflow-hidden">
+        <div className="h-20 bg-gradient-to-r from-[hsl(var(--primary))] to-[hsl(var(--gold))]" />
+        <CardContent className="pt-0">
+          <div className="flex items-end justify-between -mt-10">
+            {profile.profilePhoto ? (
+              <img
+                src={profile.profilePhoto}
+                alt=""
+                className="h-20 w-20 rounded-full object-cover ring-4 ring-card"
+              />
+            ) : (
+              <div className="h-20 w-20 rounded-full ring-4 ring-card bg-muted flex items-center justify-center font-display text-xl font-semibold text-muted-foreground">
+                {profile.name.charAt(0)}
               </div>
-              <CardDescription>
-                {profile.city} · Member since {new Date(profile.memberSince).toLocaleDateString()}
-              </CardDescription>
+            )}
+            <div className="pb-1">
+              <StarRating rating={profile.rating} count={profile.ratingCount} />
             </div>
           </div>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <p className="text-sm">{profile.bio}</p>
-          <StarRating rating={profile.rating} count={profile.ratingCount} />
-          <div>
-            <p className="text-xs text-muted-foreground mb-1">
+
+          <div className="mt-3 flex items-center gap-2">
+            <CardTitle>{profile.name}</CardTitle>
+            {profile.idVerified && (
+              <Badge variant="outline" className="gap-1">
+                <BadgeCheck className="h-3 w-3" /> ID verified
+              </Badge>
+            )}
+          </div>
+          <CardDescription>
+            Volunteer / Staff · {profile.city} · Member since {new Date(profile.memberSince).toLocaleDateString()}
+          </CardDescription>
+
+          {profile.bio && <p className="text-sm mt-4 leading-relaxed">{profile.bio}</p>}
+
+          <div className="mt-4">
+            <p className="text-xs text-muted-foreground mb-1.5">
               {profile.profilePhoto ? "Update your profile photo" : "Add a profile photo so clients and companies recognise you"}
             </p>
             <PhotoCapture
@@ -422,22 +432,48 @@ function MyProfile() {
             </>
           ) : (
             <>
-              <p className="text-sm">
-                <span className="font-medium">Skills: </span>
-                {profile.skills.length > 0 ? profile.skills.join(", ") : <span className="text-muted-foreground">None added yet</span>}
-              </p>
-              <p className="text-sm">
-                <span className="font-medium">Languages: </span>
-                {profile.languages.length > 0 ? profile.languages.join(", ") : <span className="text-muted-foreground">None added yet</span>}
-              </p>
-              <p className="text-sm">
-                <span className="font-medium">Certifications: </span>
-                {profile.certifications.length > 0 ? (
-                  profile.certifications.join(", ")
+              <div>
+                <p className="text-xs font-medium text-muted-foreground mb-1.5">Skills</p>
+                {profile.skills.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {profile.skills.map((s) => (
+                      <Badge key={s} variant="secondary" className="font-normal">
+                        {s}
+                      </Badge>
+                    ))}
+                  </div>
                 ) : (
-                  <span className="text-muted-foreground">None added yet</span>
+                  <p className="text-sm text-muted-foreground">None added yet</p>
                 )}
-              </p>
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground mb-1.5">Languages</p>
+                {profile.languages.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {profile.languages.map((l) => (
+                      <Badge key={l} variant="outline" className="font-normal">
+                        {l}
+                      </Badge>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">None added yet</p>
+                )}
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground mb-1.5">Certifications</p>
+                {profile.certifications.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {profile.certifications.map((c) => (
+                      <Badge key={c} variant="outline" className="font-normal">
+                        {c}
+                      </Badge>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">None added yet</p>
+                )}
+              </div>
             </>
           )}
         </CardContent>
@@ -479,35 +515,42 @@ function MyProfile() {
         )}
       </Card>
 
-      <div>
-        <h3 className="font-medium mb-2">Verified work history ({profile.experience.length})</h3>
-        {profile.experience.length === 0 ? (
-          <EmptyState title="No completed jobs yet" description="Complete your first job to start building a verified history." />
-        ) : (
-          <div className="space-y-2">
-            {profile.experience.map((x) => (
-              <Card key={x.hireId}>
-                <CardContent className="pt-4 flex items-start gap-3">
-                  {x.checkinPhoto && <img src={x.checkinPhoto} alt="" className="h-10 w-10 rounded-full object-cover border" />}
-                  <div className="flex-1">
-                    <p className="text-sm font-medium">
-                      {x.role} · {x.eventName}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {x.company} · {x.eventDate}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Experience ({profile.experience.length})</CardTitle>
+          <CardDescription>Your verified work history — visible to clients and companies on your profile.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {profile.experience.length === 0 ? (
+            <EmptyState title="No completed jobs yet" description="Complete your first job to start building a verified history." />
+          ) : (
+            <ol className="space-y-5">
+              {profile.experience.map((x) => (
+                <li key={x.hireId} className="flex items-start gap-3">
+                  {x.checkinPhoto ? (
+                    <img src={x.checkinPhoto} alt="" className="h-10 w-10 rounded-full object-cover border shrink-0" />
+                  ) : (
+                    <div className="h-10 w-10 rounded-full border bg-muted shrink-0" />
+                  )}
+                  <div className="flex-1 border-b border-border pb-5 last:border-0 last:pb-0">
+                    <p className="text-sm font-medium leading-tight">{x.role}</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {x.eventName} · {x.company}
+                      {x.eventDate ? ` · ${x.eventDate}` : ""}
                     </p>
                     {x.ratingGiven != null && (
-                      <p className="text-xs mt-1">
-                        <StarRating rating={x.ratingGiven} /> "{x.ratingComment}"
+                      <p className="text-xs mt-1.5 flex items-center gap-1.5">
+                        <StarRating rating={x.ratingGiven} />
+                        {x.ratingComment && <span className="italic text-muted-foreground">"{x.ratingComment}"</span>}
                       </p>
                     )}
                   </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        )}
-      </div>
+                </li>
+              ))}
+            </ol>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }
