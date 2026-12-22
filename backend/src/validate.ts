@@ -12,6 +12,7 @@ type Rule = {
   required?: boolean;
   type?: "string" | "number";
   maxLength?: number;
+  minLength?: number;
   min?: number;
   max?: number;
   oneOf?: readonly string[];
@@ -58,6 +59,10 @@ export function validateBody<T extends Record<string, unknown>>(
       value = n;
     } else {
       value = String(value).trim();
+      if (rule.minLength && value.length < rule.minLength) {
+        errors[key as string] = `must_be_at_least_${rule.minLength}_characters`;
+        continue;
+      }
       if (rule.maxLength && value.length > rule.maxLength) {
         errors[key as string] = `must_be_under_${rule.maxLength}_characters`;
         continue;

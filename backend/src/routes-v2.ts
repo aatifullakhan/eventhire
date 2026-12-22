@@ -127,13 +127,19 @@ routerV2.post("/volunteers/:id/offers", requireAuth, requireRole("client"), asyn
   if (!volunteer) return res.status(404).json({ error: "volunteer_not_found" });
   let body;
   try {
+    // All of these are required -- not just `title` -- because an offer
+    // with a blank description/event/city/date/pay is unusable to the
+    // volunteer deciding whether to accept it (they'd be accepting a job
+    // with no actual information), and previously nothing stopped a form
+    // submission like {title: "iok", description: "", ...} from reaching
+    // the marketplace as a real pending offer.
     body = validateBody(req.body, {
-      title: { required: true, type: "string", maxLength: 120 },
-      description: { type: "string", maxLength: 2000 },
-      eventName: { type: "string", maxLength: 120 },
-      city: { type: "string", maxLength: 80 },
-      workDate: { type: "string", maxLength: 20 },
-      payAmount: { type: "number", min: 0, max: 1_000_000_000 },
+      title: { required: true, type: "string", minLength: 3, maxLength: 120 },
+      description: { required: true, type: "string", minLength: 10, maxLength: 2000 },
+      eventName: { required: true, type: "string", minLength: 2, maxLength: 120 },
+      city: { required: true, type: "string", minLength: 2, maxLength: 80 },
+      workDate: { required: true, type: "string", maxLength: 20 },
+      payAmount: { required: true, type: "number", min: 1, max: 1_000_000_000 },
       payUnit: { type: "string", oneOf: ["per_event", "per_day", "per_hour"] as const },
     } as const);
   } catch (e) {

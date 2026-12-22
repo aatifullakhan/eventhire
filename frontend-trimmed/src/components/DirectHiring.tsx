@@ -23,8 +23,24 @@ export function BrowseVolunteers() {
   const [loading, setLoading] = useState(true);
   const [city, setCity] = useState("");
   const [skill, setSkill] = useState("");
-  const [offerDrafts, setOfferDrafts] = useState<Record<string, { title: string; eventName: string; workDate: string; payAmount: string }>>({});
+  const [offerDrafts, setOfferDrafts] = useState<
+    Record<string, { title: string; description: string; eventName: string; city: string; workDate: string; payAmount: string }>
+  >({});
   const [sentTo, setSentTo] = useState<Set<string>>(new Set());
+
+  function emptyDraft(defaultCity: string) {
+    return { title: "", description: "", eventName: "", city: defaultCity, workDate: "", payAmount: "" };
+  }
+
+  function draftErrors(draft: ReturnType<typeof emptyDraft> | undefined): string | null {
+    if (!draft || draft.title.trim().length < 3) return "Add a role title (at least 3 characters).";
+    if (draft.description.trim().length < 10) return "Add a short description of the job (at least 10 characters).";
+    if (!draft.eventName.trim()) return "Add the event name.";
+    if (!draft.city.trim()) return "Add the city this job is in.";
+    if (!draft.workDate) return "Pick the work date.";
+    if (!draft.payAmount || Number(draft.payAmount) <= 0) return "Add the pay amount.";
+    return null;
+  }
 
   async function load() {
     setLoading(true);
@@ -41,30 +57,33 @@ export function BrowseVolunteers() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function updateDraft(id: string, field: string, value: string) {
+  function updateDraft(id: string, field: string, value: string, defaultCity: string) {
     setOfferDrafts((prev) => ({
       ...prev,
-      [id]: { ...(prev[id] ?? { title: "", eventName: "", workDate: "", payAmount: "" }), [field]: value },
+      [id]: { ...(prev[id] ?? emptyDraft(defaultCity)), [field]: value },
     }));
   }
 
   async function sendOffer(volunteerId: string) {
     const draft = offerDrafts[volunteerId];
-    if (!draft?.title) {
-      toast.error("Add a role title for this offer.");
+    const error = draftErrors(draft);
+    if (error || !draft) {
+      toast.error(error ?? "Fill in the offer details first.");
       return;
     }
     try {
       await api.sendDirectOffer(volunteerId, {
-        title: draft.title,
-        eventName: draft.eventName,
-        workDate: draft.workDate || undefined,
-        payAmount: draft.payAmount ? Number(draft.payAmount) : undefined,
+        title: draft.title.trim(),
+        description: draft.description.trim(),
+        eventName: draft.eventName.trim(),
+        city: draft.city.trim(),
+        workDate: draft.workDate,
+        payAmount: Number(draft.payAmount),
       });
       setSentTo((prev) => new Set(prev).add(volunteerId));
       toast.success("Offer sent directly to this volunteer.");
     } catch {
-      toast.error("Could not send the offer.");
+      toast.error("Could not send the offer. Check every field is filled in.");
     }
   }
 
@@ -123,11 +142,45 @@ export function BrowseVolunteers() {
                 <Badge>Offer sent</Badge>
               ) : (
                 <div className="grid sm:grid-cols-2 gap-2 pt-1">
-                  <Input placeholder="Role title (required)" value={offerDrafts[v.id]?.title ?? ""} onChange={(e) => updateDraft(v.id, "title", e.target.value)} />
-                  <Input placeholder="Event name" value={offerDrafts[v.id]?.eventName ?? ""} onChange={(e) => updateDraft(v.id, "eventName", e.target.value)} />
-                  <Input type="date" value={offerDrafts[v.id]?.workDate ?? ""} onChange={(e) => updateDraft(v.id, "workDate", e.target.value)} />
-                  <Input type="number" placeholder="Pay (₹)" value={offerDrafts[v.id]?.payAmount ?? ""} onChange={(e) => updateDraft(v.id, "payAmount", e.target.value)} />
-                  <Button onClick={() => sendOffer(v.id)} className="sm:col-span-2">
+                  <Input
+                    placeholder="Role title (required)"
+                    value={offerDrafts[v.id]?.title ?? ""}
+                    onChange={(e) => updateDraft(v.id, "title", e.target.value, v.city)}
+                  />
+                  <Input
+                    placeholder="Event name (required)"
+                    value={offerDrafts[v.id]?.eventName ?? ""}
+                    onChange={(e) => updateDraft(v.id, "eventName", e.target.value, v.city)}
+                  />
+                  <Textarea
+                    placeholder="Describe the job — what they'll be doing, timings, anything they should know (required)"
+                    className="sm:col-span-2"
+                    rows={2}
+                    value={offerDrafts[v.id]?.description ?? ""}
+                    onChange={(e) => updateDraft(v.id, "description", e.target.value, v.city)}
+                  />
+                  <Input
+                    placeholder="City (required)"
+                    value={offerDrafts[v.id]?.city ?? v.city}
+                    onChange={(e) => updateDraft(v.id, "city", e.target.value, v.city)}
+                  />
+                  <Input
+                    type="date"
+                    value={offerDrafts[v.id]?.workDate ?? ""}
+                    onChange={(e) => updateDraft(v.id, "workDate", e.target.value, v.city)}
+                  />
+                  <Input
+                    type="number"
+                    placeholder="Pay, ₹ (required)"
+                    className="sm:col-span-2"
+                    value={offerDrafts[v.id]?.payAmount ?? ""}
+                    onChange={(e) => updateDraft(v.id, "payAmount", e.target.value, v.city)}
+                  />
+                  <Button
+                    onClick={() => sendOffer(v.id)}
+                    disabled={!!draftErrors(offerDrafts[v.id])}
+                    className="sm:col-span-2"
+                  >
                     Send direct hire offer
                   </Button>
                 </div>
