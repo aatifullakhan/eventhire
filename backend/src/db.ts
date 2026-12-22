@@ -1,23 +1,88 @@
-import Database from "better-sqlite3";
-import path from "path";
+import { Pool, types, type QueryResultRow } from "pg";
 
-const DB_PATH = process.env.DATABASE_PATH || path.join(__dirname, "..", "eventhire.db");
+// node-postgres returns BIGINT (OID 20, e.g. every COUNT(*)) as a string by
+// default, to avoid silent precision loss above Number.MAX_SAFE_INTEGER.
+// This app's counts, sums and pay amounts never approach that range, and the
+// route layer (ported from better-sqlite3, which always returned numbers)
+// expects plain JS numbers -- so parse BIGINT as a number globally.
+types.setTypeParser(20, (val: string) => parseInt(val, 10));
 
-export const db = new Database(DB_PATH);
-db.pragma("journal_mode = WAL");
-db.pragma("foreign_keys = ON");
+// ---------------------------------------------------------------------------
+// Postgres connection. DATABASE_URL is provided by the hosting platform
+// (Vercel Postgres / Neon / Supabase all expose one). Falls back to a local
+// dev database for `npm run dev` / tests.
+// ---------------------------------------------------------------------------
+const DATABASE_URL = process.env.DATABASE_URL || "postgresql://postgres:devpass@localhost:5432/eventhire_dev";
 
-function addColumnIfMissing(table: string, columnDef: string) {
-  const columnName = columnDef.trim().split(/\s+/)[0];
-  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
-  if (!cols.some((c) => c.name === columnName)) {
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${columnDef}`);
+export const pool = new Pool({
+  connectionString: DATABASE_URL,
+  // Vercel Postgres / Neon / Supabase all require TLS; local dev does not.
+  ssl: /localhost|127\.0\.0\.1/.test(DATABASE_URL) ? false : { rejectUnauthorized: false },
+});
+
+// ---------------------------------------------------------------------------
+// Compatibility layer: the whole route layer was written against
+// better-sqlite3's synchronous `db.prepare(sql).get/all/run(...args)` API
+// using `?` placeholders. Rather than rewrite every call site's SQL dialect,
+// these three async helpers accept the exact same `?`-placeholder SQL and
+// translate it to Postgres's `$1, $2, ...` form, so each call site only
+// needs `db.prepare(sql).get(a, b)` -> `await dbGet(sql, [a, b])` (etc.) —
+// a mechanical, low-risk rename rather than a SQL rewrite.
+// ---------------------------------------------------------------------------
+function toPositional(sql: string): string {
+  let out = "";
+  let argIndex = 0;
+  let inString = false;
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    if (ch === "'") {
+      // SQL-standard escaped quote is '' (two single quotes) -- doesn't toggle state.
+      if (inString && sql[i + 1] === "'") {
+        out += "''";
+        i++;
+        continue;
+      }
+      inString = !inString;
+      out += ch;
+      continue;
+    }
+    if (ch === "?" && !inString) {
+      argIndex++;
+      out += `$${argIndex}`;
+      continue;
+    }
+    out += ch;
   }
+  return out;
 }
 
-export function migrate() {
-  db.exec(`
-    -- One row per account, whatever role it plays.
+export async function dbAll<T extends QueryResultRow = any>(sql: string, params: any[] = []): Promise<T[]> {
+  const res = await pool.query<T>(toPositional(sql), params);
+  return res.rows;
+}
+
+export async function dbGet<T extends QueryResultRow = any>(sql: string, params: any[] = []): Promise<T | undefined> {
+  const res = await pool.query<T>(toPositional(sql), params);
+  return res.rows[0];
+}
+
+export async function dbRun(sql: string, params: any[] = []): Promise<{ changes: number }> {
+  const res = await pool.query(toPositional(sql), params);
+  return { changes: res.rowCount ?? 0 };
+}
+
+// ---------------------------------------------------------------------------
+// Schema. Ported 1:1 from the original SQLite schema: TEXT ids (app-generated
+// UUIDs) are unchanged, INTEGER 0/1 flags are unchanged (Postgres returns
+// them as JS numbers same as better-sqlite3 did), and SQLite's
+// `datetime('now')` TEXT timestamps become real `TIMESTAMPTZ DEFAULT now()`
+// columns -- the pg driver returns these as JS Date objects, which
+// Express's res.json() serializes to proper ISO-8601 strings (a strict
+// improvement over the old `datetime('now')` format, and still parses fine
+// with `new Date(...)` on the frontend).
+// ---------------------------------------------------------------------------
+export async function migrate() {
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       role TEXT NOT NULL CHECK (role IN ('client','company','volunteer')),
@@ -26,16 +91,15 @@ export function migrate() {
       phone TEXT,
       password_hash TEXT NOT NULL,
       password_salt TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
     CREATE TABLE IF NOT EXISTS sessions (
       token TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
-    -- Company profile, one per company-role user.
     CREATE TABLE IF NOT EXISTS companies (
       user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
       company_name TEXT NOT NULL,
@@ -47,7 +111,6 @@ export function migrate() {
       rating_count INTEGER NOT NULL DEFAULT 0
     );
 
-    -- Volunteer profile, one per volunteer-role user.
     CREATE TABLE IF NOT EXISTS volunteers (
       user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
       bio TEXT NOT NULL DEFAULT '',
@@ -59,7 +122,6 @@ export function migrate() {
       rating_count INTEGER NOT NULL DEFAULT 0
     );
 
-    -- A client's "I need to organise an event" post -- open to every company to bid on.
     CREATE TABLE IF NOT EXISTS event_requests (
       id TEXT PRIMARY KEY,
       client_user_id TEXT NOT NULL REFERENCES users(id),
@@ -70,10 +132,9 @@ export function migrate() {
       budget_range TEXT,
       details TEXT,
       status TEXT NOT NULL CHECK (status IN ('open','awarded','closed')) DEFAULT 'open',
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
-    -- A company's proposal on a request.
     CREATE TABLE IF NOT EXISTS bids (
       id TEXT PRIMARY KEY,
       request_id TEXT NOT NULL REFERENCES event_requests(id) ON DELETE CASCADE,
@@ -81,11 +142,9 @@ export function migrate() {
       message TEXT NOT NULL DEFAULT '',
       quote_amount INTEGER,
       status TEXT NOT NULL CHECK (status IN ('pending','accepted','rejected')) DEFAULT 'pending',
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
-    -- A real, scheduled event a company is running -- created once a bid is accepted
-    -- (or directly by a company with no client request at all).
     CREATE TABLE IF NOT EXISTS events (
       id TEXT PRIMARY KEY,
       request_id TEXT REFERENCES event_requests(id),
@@ -96,10 +155,9 @@ export function migrate() {
       city TEXT NOT NULL,
       event_date TEXT,
       status TEXT NOT NULL CHECK (status IN ('upcoming','completed')) DEFAULT 'upcoming',
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
-    -- A volunteer/staff role a company needs filled for one of its events.
     CREATE TABLE IF NOT EXISTS roles (
       id TEXT PRIMARY KEY,
       event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
@@ -110,21 +168,18 @@ export function migrate() {
       pay_unit TEXT NOT NULL CHECK (pay_unit IN ('per_event','per_day','per_hour')) DEFAULT 'per_event',
       work_date TEXT,
       status TEXT NOT NULL CHECK (status IN ('open','closed')) DEFAULT 'open',
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
-    -- A volunteer applying to a role.
     CREATE TABLE IF NOT EXISTS applications (
       id TEXT PRIMARY KEY,
       role_id TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
       volunteer_user_id TEXT NOT NULL REFERENCES users(id),
       message TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL CHECK (status IN ('pending','accepted','rejected')) DEFAULT 'pending',
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
-    -- Created the moment a company accepts an application -- this is the volunteer's
-    -- actual job for that event, and the row that their verified work history is built from.
     CREATE TABLE IF NOT EXISTS hires (
       id TEXT PRIMARY KEY,
       role_id TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
@@ -139,11 +194,9 @@ export function migrate() {
       dispute_raised_by TEXT,
       dispute_raised_at TEXT,
       dispute_resolved_at TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
-    -- A rating either side leaves after a hire completes -- what makes the
-    -- platform trustworthy: every completed job gets a public, verifiable review.
     CREATE TABLE IF NOT EXISTS reviews (
       id TEXT PRIMARY KEY,
       hire_id TEXT NOT NULL REFERENCES hires(id) ON DELETE CASCADE,
@@ -151,22 +204,19 @@ export function migrate() {
       to_user_id TEXT NOT NULL REFERENCES users(id),
       rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
       comment TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
-    -- A message in a thread attached to a bid or an application -- lets a client
-    -- talk to a bidding company, or a company talk to an applicant, before/after a decision.
     CREATE TABLE IF NOT EXISTS messages (
       id TEXT PRIMARY KEY,
       context_type TEXT NOT NULL CHECK (context_type IN ('bid','application')),
       context_id TEXT NOT NULL,
       from_user_id TEXT NOT NULL REFERENCES users(id),
       body TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_messages_context ON messages(context_type, context_id);
 
-    -- An in-app notification for a user -- new bid, application accepted, checked in, etc.
     CREATE TABLE IF NOT EXISTS notifications (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -175,13 +225,12 @@ export function migrate() {
       link_type TEXT,
       link_id TEXT,
       read_at TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at);
 
     -- ---------- Direct staff hiring (client -> volunteer, no company/event in between) ----------
 
-    -- A client's offer directly to one named volunteer, for a one-off job.
     CREATE TABLE IF NOT EXISTS direct_offers (
       id TEXT PRIMARY KEY,
       client_user_id TEXT NOT NULL REFERENCES users(id),
@@ -194,13 +243,11 @@ export function migrate() {
       pay_amount INTEGER,
       pay_unit TEXT NOT NULL CHECK (pay_unit IN ('per_event','per_day','per_hour')) DEFAULT 'per_event',
       status TEXT NOT NULL CHECK (status IN ('pending','accepted','declined')) DEFAULT 'pending',
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_direct_offers_volunteer ON direct_offers(volunteer_user_id);
     CREATE INDEX IF NOT EXISTS idx_direct_offers_client ON direct_offers(client_user_id);
 
-    -- Created once a volunteer accepts a direct offer -- mirrors the shape of hires
-    -- but with no company/role/event behind it, since this job is client-to-volunteer direct.
     CREATE TABLE IF NOT EXISTS direct_hires (
       id TEXT PRIMARY KEY,
       offer_id TEXT NOT NULL REFERENCES direct_offers(id) ON DELETE CASCADE,
@@ -221,12 +268,11 @@ export function migrate() {
       dispute_raised_by TEXT,
       dispute_raised_at TEXT,
       dispute_resolved_at TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_direct_hires_volunteer ON direct_hires(volunteer_user_id);
     CREATE INDEX IF NOT EXISTS idx_direct_hires_client ON direct_hires(client_user_id);
 
-    -- A rating either side leaves after a direct hire completes.
     CREATE TABLE IF NOT EXISTS direct_reviews (
       id TEXT PRIMARY KEY,
       direct_hire_id TEXT NOT NULL REFERENCES direct_hires(id) ON DELETE CASCADE,
@@ -234,10 +280,10 @@ export function migrate() {
       to_user_id TEXT NOT NULL REFERENCES users(id),
       rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
       comment TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
-    -- ---------- Vendor marketplace (venue, catering, decoration, photography, sound, equipment) ----------
+    -- ---------- Vendor marketplace ----------
 
     CREATE TABLE IF NOT EXISTS vendors (
       id TEXT PRIMARY KEY,
@@ -250,11 +296,10 @@ export function migrate() {
       contact_phone TEXT,
       rating_sum INTEGER NOT NULL DEFAULT 0,
       rating_count INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_vendors_category_city ON vendors(category, city);
 
-    -- A client or company asking one vendor for a quote, optionally tied to an event.
     CREATE TABLE IF NOT EXISTS vendor_requests (
       id TEXT PRIMARY KEY,
       vendor_id TEXT NOT NULL REFERENCES vendors(id) ON DELETE CASCADE,
@@ -264,7 +309,7 @@ export function migrate() {
       status TEXT NOT NULL CHECK (status IN ('pending','quoted','declined','booked')) DEFAULT 'pending',
       quote_amount INTEGER,
       response_message TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_vendor_requests_vendor ON vendor_requests(vendor_id);
     CREATE INDEX IF NOT EXISTS idx_vendor_requests_requester ON vendor_requests(requester_user_id);
@@ -280,26 +325,105 @@ export function migrate() {
       status TEXT NOT NULL CHECK (status IN ('pending','held','released')) DEFAULT 'pending',
       due_date TEXT,
       released_at TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_milestones_event ON payment_milestones(event_id);
+
+    -- ---------- Agentic platform: event lifecycle, approvals, agent activity ----------
+
+    CREATE TABLE IF NOT EXISTS event_workflow_state (
+      event_request_id TEXT PRIMARY KEY REFERENCES event_requests(id) ON DELETE CASCADE,
+      state TEXT NOT NULL CHECK (state IN (
+        'INQUIRY','REQUIREMENTS_GATHERING','PLANNING','QUOTE_REQUESTS',
+        'PROPOSAL_COMPARISON','CLIENT_APPROVAL','BOOKING','STAFFING',
+        'EVENT_PREPARATION','EVENT_EXECUTION','COMPLETION','FEEDBACK_AND_REPORT','CANCELLED'
+      )) DEFAULT 'INQUIRY',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
+    CREATE TABLE IF NOT EXISTS event_workflow_history (
+      id TEXT PRIMARY KEY,
+      event_request_id TEXT NOT NULL REFERENCES event_requests(id) ON DELETE CASCADE,
+      from_state TEXT,
+      to_state TEXT NOT NULL,
+      reason TEXT NOT NULL DEFAULT '',
+      actor TEXT NOT NULL DEFAULT 'system',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_workflow_history_request ON event_workflow_history(event_request_id);
+
+    CREATE TABLE IF NOT EXISTS approval_requests (
+      id TEXT PRIMARY KEY,
+      event_request_id TEXT REFERENCES event_requests(id) ON DELETE CASCADE,
+      requested_by_agent TEXT NOT NULL,
+      action_type TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      financial_impact INTEGER,
+      payload TEXT NOT NULL DEFAULT '{}',
+      status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected')) DEFAULT 'pending',
+      decided_by_user_id TEXT REFERENCES users(id),
+      decided_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_approvals_event ON approval_requests(event_request_id);
+    CREATE INDEX IF NOT EXISTS idx_approvals_status ON approval_requests(status);
+
+    CREATE TABLE IF NOT EXISTS agent_runs (
+      id TEXT PRIMARY KEY,
+      event_request_id TEXT REFERENCES event_requests(id) ON DELETE CASCADE,
+      agent_name TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('queued','running','completed','failed')) DEFAULT 'queued',
+      input TEXT NOT NULL DEFAULT '{}',
+      output TEXT,
+      error TEXT,
+      started_at TIMESTAMPTZ,
+      completed_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_runs_event ON agent_runs(event_request_id);
+
+    CREATE TABLE IF NOT EXISTS agent_tasks (
+      id TEXT PRIMARY KEY,
+      agent_run_id TEXT NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+      tool_name TEXT NOT NULL,
+      input TEXT NOT NULL DEFAULT '{}',
+      output TEXT,
+      status TEXT NOT NULL CHECK (status IN ('running','completed','failed')) DEFAULT 'running',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_tasks_run ON agent_tasks(agent_run_id);
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id TEXT PRIMARY KEY,
+      actor_type TEXT NOT NULL CHECK (actor_type IN ('user','agent','system')),
+      actor_id TEXT,
+      action TEXT NOT NULL,
+      entity_type TEXT,
+      entity_id TEXT,
+      detail TEXT NOT NULL DEFAULT '{}',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_entity ON audit_logs(entity_type, entity_id);
   `);
 
-  // Columns added after the initial release -- applied defensively so a warm
-  // serverless instance that already created these tables on an older schema
-  // still picks them up without a full drop/reseed.
-  addColumnIfMissing("volunteers", "id_doc_type TEXT");
-  addColumnIfMissing("volunteers", "id_doc_number TEXT");
-  addColumnIfMissing("volunteers", "id_doc_photo TEXT");
-  addColumnIfMissing("volunteers", "id_verification_status TEXT NOT NULL DEFAULT 'none'");
-  addColumnIfMissing("companies", "verification_doc TEXT");
-  addColumnIfMissing("companies", "verification_note TEXT");
-  addColumnIfMissing("companies", "verification_status TEXT NOT NULL DEFAULT 'none'");
-  addColumnIfMissing("hires", "no_show_reason TEXT");
-  addColumnIfMissing("hires", "dispute_reason TEXT");
-  addColumnIfMissing("hires", "dispute_raised_by TEXT");
-  addColumnIfMissing("hires", "dispute_raised_at TEXT");
-  addColumnIfMissing("hires", "dispute_resolved_at TEXT");
-  addColumnIfMissing("volunteers", "languages TEXT NOT NULL DEFAULT ''");
-  addColumnIfMissing("volunteers", "certifications TEXT NOT NULL DEFAULT ''");
+  // Columns added after the initial release.
+  const extraColumns: Array<[string, string, string]> = [
+    ["volunteers", "id_doc_type", "TEXT"],
+    ["volunteers", "id_doc_number", "TEXT"],
+    ["volunteers", "id_doc_photo", "TEXT"],
+    ["volunteers", "id_verification_status", "TEXT NOT NULL DEFAULT 'none'"],
+    ["companies", "verification_doc", "TEXT"],
+    ["companies", "verification_note", "TEXT"],
+    ["companies", "verification_status", "TEXT NOT NULL DEFAULT 'none'"],
+    ["hires", "no_show_reason", "TEXT"],
+    ["hires", "dispute_reason", "TEXT"],
+    ["hires", "dispute_raised_by", "TEXT"],
+    ["hires", "dispute_raised_at", "TEXT"],
+    ["hires", "dispute_resolved_at", "TEXT"],
+    ["volunteers", "languages", "TEXT NOT NULL DEFAULT ''"],
+    ["volunteers", "certifications", "TEXT NOT NULL DEFAULT ''"],
+  ];
+  for (const [table, column, def] of extraColumns) {
+    await pool.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${def}`);
+  }
 }

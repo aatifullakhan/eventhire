@@ -1,6 +1,6 @@
 import { randomUUID, randomBytes, scryptSync, timingSafeEqual } from "crypto";
 import { Request, Response, NextFunction } from "express";
-import { db } from "./db";
+import { dbGet, dbRun } from "./db";
 
 export function hashPassword(password: string): { hash: string; salt: string } {
   const salt = randomBytes(16).toString("hex");
@@ -15,9 +15,9 @@ export function verifyPassword(password: string, hash: string, salt: string): bo
   return timingSafeEqual(candidate, stored);
 }
 
-export function createSession(userId: string): string {
+export async function createSession(userId: string): Promise<string> {
   const token = randomUUID() + randomUUID();
-  db.prepare("INSERT INTO sessions (token, user_id) VALUES (?, ?)").run(token, userId);
+  await dbRun("INSERT INTO sessions (token, user_id) VALUES (?, ?)", [token, userId]);
   return token;
 }
 
@@ -25,13 +25,13 @@ export interface AuthedRequest extends Request {
   user?: { id: string; role: string; name: string; email: string };
 }
 
-export function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+export async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
   const header = req.header("authorization") || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : undefined;
   if (!token) return res.status(401).json({ error: "missing_token" });
-  const session = db.prepare("SELECT * FROM sessions WHERE token = ?").get(token) as any;
+  const session = (await dbGet("SELECT * FROM sessions WHERE token = ?", [token])) as any;
   if (!session) return res.status(401).json({ error: "invalid_token" });
-  const user = db.prepare("SELECT id, role, name, email FROM users WHERE id = ?").get(session.user_id) as any;
+  const user = (await dbGet("SELECT id, role, name, email FROM users WHERE id = ?", [session.user_id])) as any;
   if (!user) return res.status(401).json({ error: "invalid_token" });
   req.user = user;
   next();

@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { db } from "./db";
+import { dbRun } from "./db";
 
 export type NotificationType =
   | "bid_received"
@@ -30,11 +30,17 @@ export type NotificationType =
 
 /** Writes one in-app notification for a user. Never throws -- a failed
  * notification should never break the action that triggered it. */
-export function notify(userId: string, type: NotificationType, body: string, link?: { type: string; id: string }) {
+export async function notify(
+  userId: string,
+  type: NotificationType,
+  body: string,
+  link?: { type: string; id: string }
+): Promise<void> {
   try {
-    db.prepare(
-      "INSERT INTO notifications (id, user_id, type, body, link_type, link_id) VALUES (?, ?, ?, ?, ?, ?)"
-    ).run(randomUUID(), userId, type, body, link?.type ?? null, link?.id ?? null);
+    await dbRun(
+      "INSERT INTO notifications (id, user_id, type, body, link_type, link_id) VALUES (?, ?, ?, ?, ?, ?)",
+      [randomUUID(), userId, type, body, link?.type ?? null, link?.id ?? null]
+    );
   } catch {
     // best-effort only
   }

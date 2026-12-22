@@ -1,12 +1,12 @@
 import { Router } from "express";
 import { randomUUID } from "crypto";
-import { db } from "./db";
+import { dbGet, dbRun } from "./db";
 import { hashPassword, verifyPassword, createSession, requireAuth, AuthedRequest } from "./auth";
 import { isValidEmail } from "./validate";
 
 export const authRouter = Router();
 
-authRouter.post("/signup", (req, res) => {
+authRouter.post("/signup", async (req, res) => {
   const { role, name, email, phone, password, ...profile } = req.body;
   const fields: Record<string, string> = {};
   if (!role || !["client", "company", "volunteer"].includes(role)) fields.role = "must_be_client_company_or_volunteer";
@@ -15,37 +15,37 @@ authRouter.post("/signup", (req, res) => {
   if (!password || String(password).length < 6) fields.password = "must_be_at_least_6_characters";
   if (Object.keys(fields).length > 0) return res.status(400).json({ error: "invalid_body", fields });
 
-  const existing = db.prepare("SELECT id FROM users WHERE email = ?").get(email);
+  const existing = (await dbGet("SELECT id FROM users WHERE email = ?", [email]));
   if (existing) return res.status(409).json({ error: "email_taken" });
 
   const id = randomUUID();
   const { hash, salt } = hashPassword(password);
-  db.prepare(
+  (await dbRun(
     "INSERT INTO users (id, role, name, email, phone, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?, ?)"
-  ).run(id, role, name, email, phone ?? null, hash, salt);
+  , [id, role, name, email, phone ?? null, hash, salt]));
 
   if (role === "company") {
-    db.prepare(
+    (await dbRun(
       "INSERT INTO companies (user_id, company_name, bio, services, city) VALUES (?, ?, ?, ?, ?)"
-    ).run(id, profile.companyName ?? name, profile.bio ?? "", profile.services ?? "", profile.city ?? "");
+    , [id, profile.companyName ?? name, profile.bio ?? "", profile.services ?? "", profile.city ?? ""]));
   } else if (role === "volunteer") {
-    db.prepare(
+    (await dbRun(
       "INSERT INTO volunteers (user_id, bio, skills, city, profile_photo) VALUES (?, ?, ?, ?, ?)"
-    ).run(id, profile.bio ?? "", profile.skills ?? "", profile.city ?? "", profile.profilePhoto ?? null);
+    , [id, profile.bio ?? "", profile.skills ?? "", profile.city ?? "", profile.profilePhoto ?? null]));
   }
 
-  const token = createSession(id);
+  const token = await createSession(id);
   res.status(201).json({ token, user: { id, role, name, email } });
 });
 
-authRouter.post("/login", (req, res) => {
+authRouter.post("/login", async (req, res) => {
   const { email, password } = req.body;
   if (!email || !password) return res.status(400).json({ error: "invalid_body" });
-  const user = db.prepare("SELECT * FROM users WHERE email = ?").get(email) as any;
+  const user = (await dbGet("SELECT * FROM users WHERE email = ?", [email])) as any;
   if (!user || !verifyPassword(password, user.password_hash, user.password_salt)) {
     return res.status(401).json({ error: "invalid_credentials" });
   }
-  const token = createSession(user.id);
+  const token = await createSession(user.id);
   res.json({ token, user: { id: user.id, role: user.role, name: user.name, email: user.email } });
 });
 
