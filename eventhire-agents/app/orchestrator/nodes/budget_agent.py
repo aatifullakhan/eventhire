@@ -54,7 +54,7 @@ async def run(state: EventPlanState) -> dict:
                 "agent": "budget_agent",
                 "action": "draft_budget_breakdown",
                 "input": {"budget_range": budget_range},
-                "output": {"total": total, "requires_approval": requires_approval},
+                "output": {"total": total, "requires_approval": requires_approval, "breakdown": breakdown},
                 "used_llm": False,
                 "note": None if settings.llm_enabled else "rule-based stand-in (no LLM key configured)",
             }

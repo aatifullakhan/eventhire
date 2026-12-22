@@ -111,11 +111,21 @@ approvalsRouter.post("/approvals/:id/decide", requireAuth, requireRole("client",
   if (typeof approved !== "boolean") return res.status(400).json({ error: "invalid_body" });
 
   const status = approved ? "approved" : "rejected";
-  await dbRun("UPDATE approval_requests SET status = ?, decided_by_user_id = ?, decided_at = now() WHERE id = ?", [
-    status,
-    req.user!.id,
-    approval.id,
-  ]);
+  // Conditional on status = 'pending' (not just the id) to close a
+  // check-then-act race: two concurrent /decide calls (double-click, retry,
+  // or two reviewers) could otherwise both pass the `approval.status !==
+  // "pending"` check above before either UPDATE runs, and both would then
+  // proceed to call resumeAgentRun -- resuming the same paused LangGraph
+  // run twice. Only the request whose UPDATE actually changes a row (the
+  // first one) continues; a loser gets changes === 0 and a clean 409,
+  // identical to the "already decided" response above.
+  const { changes } = await dbRun(
+    "UPDATE approval_requests SET status = ?, decided_by_user_id = ?, decided_at = now() WHERE id = ? AND status = 'pending'",
+    [status, req.user!.id, approval.id]
+  );
+  if (changes === 0) {
+    return res.status(409).json({ error: "already_decided" });
+  }
   await dbRun(
     `INSERT INTO audit_logs (id, actor_type, actor_id, action, entity_type, entity_id, detail)
      VALUES (?, 'user', ?, ?, 'approval_request', ?, ?)`,

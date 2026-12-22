@@ -32,19 +32,38 @@ class Settings(BaseSettings):
     # by changing this in both services' env vars.
     agent_service_token: str = "dev-agent-service-token"
 
-    # Optional. When unset, every agent node runs its rule-based stand-in
-    # instead of calling a real LLM -- see app/orchestrator/stand_ins.py.
-    # This mirrors the user's explicit choice (no LLM key yet; build the
-    # scaffolding with rule-based stand-ins for now).
+    # Which provider to use when a key is present. Switching providers is a
+    # one-env-var change (LLM_PROVIDER + the matching *_API_KEY) -- no code
+    # change, no graph change. See app/llm/factory.py.
+    llm_provider: str = "anthropic"
+
+    # Optional. When no key is set for the *configured* provider, every
+    # agent node runs its rule-based stand-in instead of calling a real LLM
+    # -- see app/orchestrator/stand_ins.py. This mirrors the user's explicit
+    # choice (no LLM key yet; build the real integration now so turning it
+    # on later is one env var, not a code change).
+    anthropic_api_key: str | None = None
     openai_api_key: str | None = None
-    llm_model: str = "gpt-4o-mini"
+    gemini_api_key: str | None = None
+
+    # Per-provider sensible default; override with LLM_MODEL if you want a
+    # specific one regardless of provider default.
+    llm_model: str = ""
 
     host: str = "0.0.0.0"
     port: int = 8001
 
     @property
+    def _active_key(self) -> str | None:
+        return {
+            "anthropic": self.anthropic_api_key,
+            "openai": self.openai_api_key,
+            "gemini": self.gemini_api_key,
+        }.get(self.llm_provider)
+
+    @property
     def llm_enabled(self) -> bool:
-        return bool(self.openai_api_key)
+        return bool(self._active_key)
 
 
 @lru_cache

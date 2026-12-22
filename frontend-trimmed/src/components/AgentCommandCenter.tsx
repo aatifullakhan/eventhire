@@ -9,6 +9,7 @@ import { BotMessageSquare } from "lucide-react";
 import { WorkflowTimeline } from "@/components/WorkflowTimeline";
 import { AgentActivityFeed } from "@/components/AgentActivityFeed";
 import { ApprovalsPanel } from "@/components/ApprovalsPanel";
+import { EventPlanSummary } from "@/components/EventPlanSummary";
 
 // The client-facing control room for one event request: start (or watch) the
 // agentic planning run, follow its progress stage by stage, and act on any
@@ -70,10 +71,14 @@ export function AgentCommandCenterDialog({ requestId, requestLabel }: { requestI
           <Tabs defaultValue="activity">
             <TabsList>
               <TabsTrigger value="activity">Agent activity</TabsTrigger>
+              <TabsTrigger value="plan">Plan &amp; budget</TabsTrigger>
               <TabsTrigger value="approvals">Approvals</TabsTrigger>
             </TabsList>
             <TabsContent value="activity" className="mt-3">
               <AgentActivityFeed requestId={requestId} onChange={loadWorkflow} />
+            </TabsContent>
+            <TabsContent value="plan" className="mt-3">
+              <EventPlanSummary requestId={requestId} />
             </TabsContent>
             <TabsContent value="approvals" className="mt-3">
               <ApprovalsPanel requestId={requestId} onDecided={loadWorkflow} />
