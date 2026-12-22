@@ -19,13 +19,14 @@ import { MessageThread } from "@/components/MessageThread";
 import { BrowseVolunteers, ClientDirectOffers } from "@/components/DirectHiring";
 import { VendorBrowser } from "@/components/VendorMarketplace";
 import { AgentCommandCenterDialog } from "@/components/AgentCommandCenter";
+import { PageFade } from "@/components/PageFade";
 import { Sparkles, Scale } from "lucide-react";
 
 const EVENT_TYPES = ["Wedding", "Corporate", "College", "Other"];
 
 export function ClientDashboard() {
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8 space-y-6">
+    <PageFade className="mx-auto max-w-4xl px-4 py-8 space-y-6">
       <div>
         <h1 className="font-display text-2xl font-semibold tracking-tight">Client dashboard</h1>
         <p className="text-muted-foreground text-sm mt-1">Post requests, compare proposals, hire staff directly, and line up vendors.</p>
@@ -52,7 +53,7 @@ export function ClientDashboard() {
           <VendorBrowser />
         </TabsContent>
       </Tabs>
-    </div>
+    </PageFade>
   );
 }
 

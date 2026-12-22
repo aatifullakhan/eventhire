@@ -10,6 +10,7 @@ import type { Application, Hire, RoleItem, VolunteerProfile } from "@/lib/types"
 import { PhotoCapture } from "@/components/PhotoCapture";
 import { StarRating } from "@/components/StarRating";
 import { useAuth } from "@/lib/auth-context";
+import { PageFade } from "@/components/PageFade";
 import { toast } from "sonner";
 import { BadgeCheck, Search } from "lucide-react";
 import { ListSkeleton } from "@/components/ui/skeleton";
@@ -513,7 +514,7 @@ function MyProfile() {
 
 export function VolunteerDashboard() {
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8 space-y-6">
+    <PageFade className="mx-auto max-w-4xl px-4 py-8 space-y-6">
       <div>
         <h1 className="font-display text-2xl font-semibold tracking-tight">Volunteer dashboard</h1>
         <p className="text-muted-foreground text-sm mt-1">Apply to gigs, check in on the day, and build a verified work history.</p>
@@ -542,6 +543,6 @@ export function VolunteerDashboard() {
           <MyProfile />
         </TabsContent>
       </Tabs>
-    </div>
+    </PageFade>
   );
 }

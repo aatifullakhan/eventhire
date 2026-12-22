@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,6 +10,8 @@ import { toast } from "sonner";
 import { EmptyState } from "@/components/EmptyState";
 import { ListSkeleton } from "@/components/ui/skeleton";
 import { ShieldCheck } from "lucide-react";
+import { PageFade } from "@/components/PageFade";
+import { fadeInUp, staggerContainer } from "@/lib/motion";
 
 export function AdminReview() {
   const [keyInput, setKeyInput] = useState(getAdminKey() ?? "");
@@ -94,7 +97,7 @@ export function AdminReview() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-8 space-y-6">
+    <PageFade className="mx-auto max-w-3xl px-4 py-8 space-y-6">
       <div>
         <h1 className="font-display text-2xl font-semibold tracking-tight">Verification review</h1>
         <p className="text-muted-foreground text-sm mt-1">Approve or reject pending volunteer ID and company verifications.</p>
@@ -109,29 +112,31 @@ export function AdminReview() {
             {volunteers.length === 0 ? (
               <EmptyState title="Nothing pending" description="No volunteer ID submissions are waiting for review." />
             ) : (
-              <div className="space-y-3">
+              <motion.div className="space-y-3" initial="hidden" animate="show" variants={staggerContainer}>
                 {volunteers.map((v) => (
-                  <Card key={v.id}>
-                    <CardHeader>
-                      <div className="flex items-center justify-between">
-                        <CardTitle className="text-base">{v.name}</CardTitle>
-                        <Badge variant="secondary">pending</Badge>
-                      </div>
-                      <CardDescription>{v.city}</CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-2">
-                      <div className="flex gap-2">
-                        <Button size="sm" onClick={() => reviewVolunteer(v.id, "verified")}>
-                          Approve
-                        </Button>
-                        <Button size="sm" variant="outline" onClick={() => reviewVolunteer(v.id, "rejected")}>
-                          Reject
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
+                  <motion.div key={v.id} variants={fadeInUp} layout>
+                    <Card>
+                      <CardHeader>
+                        <div className="flex items-center justify-between">
+                          <CardTitle className="text-base">{v.name}</CardTitle>
+                          <Badge variant="secondary">pending</Badge>
+                        </div>
+                        <CardDescription>{v.city}</CardDescription>
+                      </CardHeader>
+                      <CardContent className="space-y-2">
+                        <div className="flex gap-2">
+                          <Button size="sm" onClick={() => reviewVolunteer(v.id, "verified")}>
+                            Approve
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => reviewVolunteer(v.id, "rejected")}>
+                            Reject
+                          </Button>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  </motion.div>
                 ))}
-              </div>
+              </motion.div>
             )}
           </div>
 
@@ -140,33 +145,35 @@ export function AdminReview() {
             {companies.length === 0 ? (
               <EmptyState title="Nothing pending" description="No company verification submissions are waiting for review." />
             ) : (
-              <div className="space-y-3">
+              <motion.div className="space-y-3" initial="hidden" animate="show" variants={staggerContainer}>
                 {companies.map((c) => (
-                  <Card key={c.id}>
-                    <CardHeader>
-                      <div className="flex items-center justify-between">
-                        <CardTitle className="text-base">{c.companyName}</CardTitle>
-                        <Badge variant="secondary">pending</Badge>
-                      </div>
-                      <CardDescription>{c.city}</CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-2">
-                      <div className="flex gap-2">
-                        <Button size="sm" onClick={() => reviewCompany(c.id, "verified")}>
-                          Approve
-                        </Button>
-                        <Button size="sm" variant="outline" onClick={() => reviewCompany(c.id, "rejected")}>
-                          Reject
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
+                  <motion.div key={c.id} variants={fadeInUp} layout>
+                    <Card>
+                      <CardHeader>
+                        <div className="flex items-center justify-between">
+                          <CardTitle className="text-base">{c.companyName}</CardTitle>
+                          <Badge variant="secondary">pending</Badge>
+                        </div>
+                        <CardDescription>{c.city}</CardDescription>
+                      </CardHeader>
+                      <CardContent className="space-y-2">
+                        <div className="flex gap-2">
+                          <Button size="sm" onClick={() => reviewCompany(c.id, "verified")}>
+                            Approve
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => reviewCompany(c.id, "rejected")}>
+                            Reject
+                          </Button>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  </motion.div>
                 ))}
-              </div>
+              </motion.div>
             )}
           </div>
         </>
       )}
-    </div>
+    </PageFade>
   );
 }
