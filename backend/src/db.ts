@@ -372,7 +372,7 @@ export async function migrate() {
       id TEXT PRIMARY KEY,
       event_request_id TEXT REFERENCES event_requests(id) ON DELETE CASCADE,
       agent_name TEXT NOT NULL,
-      status TEXT NOT NULL CHECK (status IN ('queued','running','completed','failed')) DEFAULT 'queued',
+      status TEXT NOT NULL CHECK (status IN ('queued','running','awaiting_approval','completed','cancelled','failed')) DEFAULT 'queued',
       input TEXT NOT NULL DEFAULT '{}',
       output TEXT,
       error TEXT,
@@ -404,6 +404,20 @@ export async function migrate() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_audit_logs_entity ON audit_logs(entity_type, entity_id);
+
+    -- ---------- Scheduled jobs: dedupe log for reminders a cron job has already sent ----------
+    -- A cron job runs repeatedly (every few hours); without this, the same
+    -- "quote still pending" or "event in 2 days" reminder would be re-sent
+    -- on every run. (reminder_type, entity_id) is unique, so a job can
+    -- attempt the same reminder on every tick and rely on ON CONFLICT DO
+    -- NOTHING to make each one a no-op after the first.
+    CREATE TABLE IF NOT EXISTS reminder_log (
+      id TEXT PRIMARY KEY,
+      reminder_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (reminder_type, entity_id)
+    );
   `);
 
   // Columns added after the initial release.
@@ -422,8 +436,25 @@ export async function migrate() {
     ["hires", "dispute_resolved_at", "TEXT"],
     ["volunteers", "languages", "TEXT NOT NULL DEFAULT ''"],
     ["volunteers", "certifications", "TEXT NOT NULL DEFAULT ''"],
+    // Links an approval_requests row back to the LangGraph run (thread id)
+    // it paused, so a human decision can resume (or cancel) the right run
+    // in the Python agent service. Nullable: not every approval request
+    // will originate from an agent run forever, and existing rows (there
+    // are none pre-Phase-3, but future non-agent approval flows might add
+    // some) shouldn't require one.
+    ["approval_requests", "agent_run_id", "TEXT"],
   ];
   for (const [table, column, def] of extraColumns) {
     await pool.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${def}`);
   }
+
+  // CREATE TABLE IF NOT EXISTS above only sets this CHECK constraint on a
+  // brand-new database -- a table created before `awaiting_approval` and
+  // `cancelled` were added still has the old, narrower constraint, so
+  // widen it explicitly for an already-existing table too.
+  await pool.query(`ALTER TABLE agent_runs DROP CONSTRAINT IF EXISTS agent_runs_status_check`);
+  await pool.query(
+    `ALTER TABLE agent_runs ADD CONSTRAINT agent_runs_status_check
+     CHECK (status IN ('queued','running','awaiting_approval','completed','cancelled','failed'))`
+  );
 }

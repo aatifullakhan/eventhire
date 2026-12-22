@@ -1,5 +1,10 @@
 {
   "rewrites": [
     { "source": "/(.*)", "destination": "/api/[...path]" }
+  ],
+  "crons": [
+    { "path": "/api/cron/quote-request-reminders", "schedule": "0 */6 * * *" },
+    { "path": "/api/cron/staffing-reminders", "schedule": "0 8,20 * * *" },
+    { "path": "/api/cron/event-reminders", "schedule": "0 8 * * *" }
   ]
 }

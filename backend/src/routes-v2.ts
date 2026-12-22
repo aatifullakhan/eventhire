@@ -2,6 +2,7 @@ import { Router } from "express";
 import { randomUUID } from "crypto";
 import { dbGet, dbAll, dbRun } from "./db";
 import { requireAuth, requireRole, AuthedRequest } from "./auth";
+import { allowAgentServiceOr } from "./agent-auth";
 import { validateBody, sendValidationError, ValidationError, parsePagination } from "./validate";
 import { notify, serializeNotification } from "./notify";
 import { serializeVolunteerProfile, serializeCompanyProfile, serializeEvent, serializeRoleWithEvent } from "./routes";
@@ -95,8 +96,11 @@ function serializeDirectHire(h: any) {
   };
 }
 
-// A client browses verified volunteers to hire directly (no company/event needed).
-routerV2.get("/volunteers", requireAuth, requireRole("client", "company"), async (req: AuthedRequest, res) => {
+// A client browses verified volunteers to hire directly (no company/event
+// needed). Also reachable by the Python agent service's staffing_agent
+// (via its shared-secret token in place of a user session), since it needs
+// the same candidate list when drafting a staffing plan.
+routerV2.get("/volunteers", allowAgentServiceOr(requireAuth, requireRole("client", "company")), async (req: AuthedRequest, res) => {
   const { limit, offset } = parsePagination(req.query);
   const { city, skill } = req.query as Record<string, string | undefined>;
   const clauses = ["1=1"];

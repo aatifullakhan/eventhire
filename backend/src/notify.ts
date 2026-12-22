@@ -26,7 +26,11 @@ export type NotificationType =
   | "vendor_request_received"
   | "vendor_request_responded"
   | "milestone_released"
-  | "replacement_suggested";
+  | "replacement_suggested"
+  | "approval_requested"
+  | "quote_request_reminder"
+  | "staffing_gap_reminder"
+  | "event_reminder";
 
 /** Writes one in-app notification for a user. Never throws -- a failed
  * notification should never break the action that triggered it. */
